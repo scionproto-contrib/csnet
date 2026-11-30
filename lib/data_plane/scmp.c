@@ -23,7 +23,6 @@
 #include "scion/scion_scmp.h"
 #include "util/endian.h"
 
-#define SCION_SCMP_HDR_LEN 4
 #define SCION_SCMP_ECHO_HDR_LEN (SCION_SCMP_HDR_LEN + 4)
 
 enum scion_scmp_type scion_scmp_get_type(const uint8_t *buf, uint16_t buf_len)
@@ -215,7 +214,7 @@ int scion_scmp_echo_serialize(const struct scion_scmp_echo *scmp_echo, uint8_t *
 
 	*(buf) = (uint8_t)scmp_echo->type;
 	*(buf + 1) = 0;
-	scion_store_be16(buf + 2, 0); // TODO checksum
+	scion_store_be16(buf + 2, 0); // The socket sets the checksum, which covers the SCION header
 	scion_store_be16(buf + 4, scmp_echo->id);
 	scion_store_be16(buf + 6, scmp_echo->seqno);
 
@@ -239,7 +238,7 @@ int scion_scmp_traceroute_serialize(const struct scion_scmp_traceroute *scmp_tra
 
 	buf[0] = (uint8_t)scmp_traceroute->type;
 	buf[1] = 0;
-	scion_store_be16(buf + 2, 0); // TODO checksum
+	scion_store_be16(buf + 2, 0); // The socket sets the checksum, which covers the SCION header
 	scion_store_be16(buf + 4, scmp_traceroute->id);
 	scion_store_be16(buf + 6, scmp_traceroute->seqno);
 	scion_store_be64(buf + 8, scmp_traceroute->ia);
@@ -330,7 +329,7 @@ int scion_scmp_error_serialize(const struct scion_scmp_error *scmp_error, uint8_
 
 	buf[0] = (uint8_t)scmp_error->type;
 	buf[1] = scmp_error->code;
-	scion_store_be16(buf + 2, 0); // TODO checksum
+	scion_store_be16(buf + 2, 0); // The socket sets the checksum, which covers the SCION header
 
 	uint8_t *info = buf + SCION_SCMP_HDR_LEN;
 	switch (scmp_error->type) {

@@ -491,10 +491,11 @@ static ssize_t scion_sendmsg_path(
 		return SCION_ERR_MSG_TOO_LARGE;
 	}
 
-	// The header of the packet is followed by the path, the header of the UDP packet, if there is one, and the data.
-	// They are sent together as the vectors of one message, so nothing is copied or allocated.
+	// The header of the packet is followed by the path, the header of the UDP or SCMP message and the data. They are
+	// sent together as the vectors of one message, so nothing is copied or allocated.
 	uint8_t packet_hdr[SCION_MAX_HDR_LEN];
 	uint8_t udp_hdr[SCION_UDP_HDR_LEN];
+	uint8_t scmp_hdr[SCION_SCMP_HDR_LEN];
 	struct iovec iov[SCION_IOV_MAX + 3];
 	size_t iov_len = 1;
 
@@ -541,12 +542,39 @@ static ssize_t scion_sendmsg_path(
 		iov[iov_len].iov_base = udp_hdr;
 		iov[iov_len].iov_len = udp_hdr_len;
 		iov_len++;
-	} else if (scion_sock->protocol == SCION_PROTO_SCMP) {
-		packet.payload_len = (uint16_t)data_len;
-	}
 
-	for (size_t i = 0; i < (size_t)msg->msg_iovlen; i++) {
-		iov[iov_len++] = msg->msg_iov[i];
+		for (size_t i = 0; i < (size_t)msg->msg_iovlen; i++) {
+			iov[iov_len++] = msg->msg_iov[i];
+		}
+	} else if (scion_sock->protocol == SCION_PROTO_SCMP) {
+		if (data_len < SCION_SCMP_HDR_LEN) {
+			return SCION_ERR_PACKET_FIELD_INVALID;
+		}
+		packet.payload_len = (uint16_t)data_len;
+
+		// The checksum is in the message of the caller, which is not changed. Its header is sent from a copy that
+		// has the checksum, followed by the rest of the message.
+		size_t skip = SCION_SCMP_HDR_LEN;
+		size_t first_iov = iov_len + 1;
+		for (size_t i = 0; i < (size_t)msg->msg_iovlen; i++) {
+			const struct iovec *part = &msg->msg_iov[i];
+			size_t copied = part->iov_len < skip ? part->iov_len : skip;
+			(void)memcpy(scmp_hdr + SCION_SCMP_HDR_LEN - skip, part->iov_base, copied);
+			skip -= copied;
+			iov[first_iov + i].iov_base = (uint8_t *)part->iov_base + copied;
+			iov[first_iov + i].iov_len = part->iov_len - copied;
+		}
+
+		scion_store_be16(scmp_hdr + 2, 0);
+		struct scion_checksum checksum;
+		scion_checksum_init(&checksum, &packet, packet.payload_len, SCION_PROTO_SCMP);
+		scion_checksum_add(&checksum, scmp_hdr, sizeof(scmp_hdr));
+		scion_checksum_add_iov(&checksum, &iov[first_iov], (size_t)msg->msg_iovlen, data_len - SCION_SCMP_HDR_LEN);
+		scion_store_be16(scmp_hdr + 2, scion_checksum_finish(&checksum));
+
+		iov[iov_len].iov_base = scmp_hdr;
+		iov[iov_len].iov_len = sizeof(scmp_hdr);
+		iov_len += 1 + (size_t)msg->msg_iovlen;
 	}
 
 	size_t hdr_len = sizeof(packet_hdr);
@@ -1104,9 +1132,9 @@ ssize_t scion_recvmsg(
 			goto cleanup_packet;
 		}
 
-		// The checksum of a UDP message covers the whole message, so it is only verified if the message fit in the
-		// buffers. The message starts in the head buffer and continues at the start of the buffers of the caller.
-		if (!truncated && packet.next_hdr == SCION_PROTO_UDP) {
+		// The checksum covers the whole message, so it is only verified if the message fit in the buffers. The message
+		// starts in the head buffer and continues at the start of the buffers of the caller.
+		if (!truncated) {
 			struct scion_checksum checksum;
 			scion_checksum_init(&checksum, &packet, packet.payload_len, packet.next_hdr);
 			scion_checksum_add(&checksum, packet.payload, head_payload_len);
