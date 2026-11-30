@@ -95,6 +95,7 @@ add_library(scion STATIC
         control_plane/pki/cert.c
         control_plane/pki/cert_chain.c
         control_plane/pki/trc.c
+        data_plane/checksum.c
         data_plane/packet.c
         data_plane/path.c
         data_plane/path_cache.c

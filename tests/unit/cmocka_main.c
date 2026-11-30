@@ -25,6 +25,7 @@
 #include "control_plane/test_segment.h"
 #include "control_plane/test_topology.h"
 #include "control_plane/test_trc.h"
+#include "data_plane/test_checksum.h"
 #include "data_plane/test_packet.h"
 #include "data_plane/test_path.h"
 #include "data_plane/test_path_cache.h"
@@ -58,6 +59,7 @@ int main(void)
 	failed += run_trc_tests();
 	failed += run_list_tests();
 	failed += run_addr_tests();
+	failed += run_checksum_tests();
 	failed += run_packet_tests();
 	failed += run_path_tests();
 	failed += run_path_cache_tests();
