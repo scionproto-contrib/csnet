@@ -28,10 +28,12 @@
 #include "common/isd_as.h"
 #include "control_plane/network.h"
 #include "control_plane/topology.h"
+#include "data_plane/checksum.h"
 #include "data_plane/packet.h"
 #include "data_plane/path.h"
 #include "data_plane/scmp.h"
 #include "data_plane/socket.h"
+#include "data_plane/udp.h"
 #include "scion/scion.h"
 #include "scion/scion_path.h"
 #include "scion/scion_policy.h"
@@ -1094,6 +1096,33 @@ static void inject_packet(const struct sockaddr_in *to, const uint8_t *packet, s
 	assert_int_equal(sent, (ssize_t)length);
 }
 
+// Adds the message of a raw packet, with its checksum, to the checksum. The result is 0 if the checksum is correct.
+static uint16_t verify_checksum(const uint8_t *buf, size_t len)
+{
+	struct scion_packet packet = { 0 };
+	assert_int_equal(scion_packet_deserialize(buf, len, &packet), 0);
+	assert_int_equal(len, scion_packet_len(&packet));
+
+	struct scion_checksum checksum;
+	scion_checksum_init(&checksum, &packet, packet.payload_len, packet.next_hdr);
+	scion_checksum_add(&checksum, packet.payload, packet.payload_len);
+	return scion_checksum_finish(&checksum);
+}
+
+// Sets the checksum of a raw packet that a test changed, so that only the change makes it invalid.
+static void refresh_checksum(uint8_t *buf, size_t len)
+{
+	struct scion_packet packet = { 0 };
+	assert_int_equal(scion_packet_deserialize(buf, len, &packet), 0);
+	uint8_t *checksum_field = buf + scion_packet_hdr_len(&packet) + (packet.next_hdr == SCION_PROTO_UDP ? 6 : 2);
+	scion_store_be16(checksum_field, 0);
+
+	struct scion_checksum checksum;
+	scion_checksum_init(&checksum, &packet, packet.payload_len, packet.next_hdr);
+	scion_checksum_add(&checksum, packet.payload, packet.payload_len);
+	scion_store_be16(checksum_field, scion_checksum_finish(&checksum));
+}
+
 static void test_socket_connected_ignores_other_ases(void **state)
 {
 	struct socket_fixture *fixture = *state;
@@ -1114,6 +1143,7 @@ static void test_socket_connected_ignores_other_ases(void **state)
 	ssize_t length = recv(receiver->socket_fd, packet, sizeof(packet), 0);
 	assert_true(length >= WELL_FORMED_HDR_LEN);
 	scion_store_be64(packet + SCION_CMN_HDR_LEN + SCION_IA_BYTES, local_ia + 1);
+	refresh_checksum(packet, (size_t)length);
 	inject_packet(&receiver_addr, packet, (size_t)length);
 
 	assert_int_equal(
@@ -1223,6 +1253,102 @@ static void test_socket_peek_skips_ignored_packets(void **state)
 	assert_int_equal(scion_recv(receiver, buf, sizeof(buf), MSG_PEEK), SCION_ERR_WOULD_BLOCK);
 	assert_int_equal(scion_recv(receiver, buf, sizeof(buf), MSG_DONTWAIT), SCION_ERR_WOULD_BLOCK);
 	assert_int_equal(record.calls, 2);
+}
+
+// Captures a packet from a sender to a receiver at the underlying socket of the receiver.
+static size_t capture_packet(struct scion_socket *sender, struct scion_socket *receiver, const char *data,
+	scion_ia dst_ia, uint8_t *packet, size_t packet_len)
+{
+	struct sockaddr_in receiver_addr = bound_address(receiver);
+	size_t data_len = strlen(data);
+	assert_int_equal(
+		scion_sendto(sender, data, data_len, 0, (struct sockaddr *)&receiver_addr, sizeof(receiver_addr), dst_ia, NULL),
+		(ssize_t)data_len);
+	ssize_t length = recv(receiver->socket_fd, packet, packet_len, 0);
+	assert_true(length >= WELL_FORMED_HDR_LEN);
+	return (size_t)length;
+}
+
+// Injects changed packets, then sends a valid one, which is the only one that is received.
+static void assert_only_valid_packet_received(
+	struct scion_socket *sender, struct scion_socket *receiver, scion_ia local_ia)
+{
+	struct sockaddr_in receiver_addr = bound_address(receiver);
+	assert_int_equal(
+		scion_sendto(sender, "ok", 2, 0, (struct sockaddr *)&receiver_addr, sizeof(receiver_addr), local_ia, NULL), 2);
+	char buf[16];
+	assert_int_equal(scion_recv(receiver, buf, sizeof(buf), 0), 2);
+	assert_memory_equal(buf, "ok", 2);
+	assert_int_equal(scion_recv(receiver, buf, sizeof(buf), MSG_DONTWAIT), SCION_ERR_WOULD_BLOCK);
+}
+
+static void test_socket_udp_checksum_is_sent(void **state)
+{
+	struct socket_fixture *fixture = *state;
+	struct scion_socket *sender = open_socket(fixture, SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	struct scion_socket *receiver = open_socket(fixture, SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	bind_loopback(sender);
+	bind_loopback(receiver);
+	set_receive_timeout(receiver, 1000);
+
+	// Odd and even lengths
+	const char *data[] = { "", "a", "hello", "hello!" };
+	for (size_t i = 0; i < sizeof(data) / sizeof(data[0]); i++) {
+		uint8_t packet[128];
+		size_t length = capture_packet(sender, receiver, data[i], local_ia_of(fixture), packet, sizeof(packet));
+		assert_int_equal(verify_checksum(packet, length), 0);
+	}
+}
+
+static void test_socket_udp_checksum_of_several_buffers(void **state)
+{
+	struct socket_fixture *fixture = *state;
+	struct scion_socket *sender = open_socket(fixture, SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	struct scion_socket *receiver = open_socket(fixture, SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	bind_loopback(receiver);
+	struct sockaddr_in receiver_addr = bound_address(receiver);
+	set_receive_timeout(receiver, 1000);
+
+	char first[] = "hel";
+	char last[] = "lo!";
+	struct iovec iov[] = { { .iov_base = first, .iov_len = 3 }, { .iov_base = last, .iov_len = 3 } };
+	struct msghdr msg = {
+		.msg_name = &receiver_addr, .msg_namelen = sizeof(receiver_addr), .msg_iov = iov, .msg_iovlen = 2
+	};
+	assert_int_equal(scion_sendmsg(sender, &msg, 0, local_ia_of(fixture), NULL), 6);
+
+	uint8_t packet[128];
+	ssize_t length = recv(receiver->socket_fd, packet, sizeof(packet), 0);
+	assert_true(length > 0);
+	assert_int_equal(verify_checksum(packet, (size_t)length), 0);
+}
+
+static void test_socket_ignores_wrong_checksums(void **state)
+{
+	struct socket_fixture *fixture = *state;
+	struct scion_socket *sender = open_socket(fixture, SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	struct scion_socket *receiver = open_socket(fixture, SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	bind_loopback(sender);
+	bind_loopback(receiver);
+	struct sockaddr_in receiver_addr = bound_address(receiver);
+	scion_ia local_ia = local_ia_of(fixture);
+	set_receive_timeout(receiver, 1000);
+
+	uint8_t packet[128];
+	size_t length = capture_packet(sender, receiver, "data", local_ia, packet, sizeof(packet));
+
+	// A changed byte of the data
+	uint8_t changed[sizeof(packet)];
+	memcpy(changed, packet, length);
+	changed[length - 1] ^= 0x01;
+	inject_packet(&receiver_addr, changed, length);
+
+	// No checksum, as earlier versions sent. It is in the UDP header, before the 4 bytes of data.
+	memcpy(changed, packet, length);
+	scion_store_be16(changed + length - 4 - SCION_UDP_HDR_LEN + 6, 0);
+	inject_packet(&receiver_addr, changed, length);
+
+	assert_only_valid_packet_received(sender, receiver, local_ia);
 }
 
 struct recording_ctx {
@@ -1539,6 +1665,9 @@ int run_socket_tests(void)
 			test_socket_creation_failure_does_not_leak_the_descriptor, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(test_socket_receive_skips_malformed_packets, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(test_socket_peek_skips_ignored_packets, setup_fixture, teardown_fixture),
+		cmocka_unit_test_setup_teardown(test_socket_udp_checksum_is_sent, setup_fixture, teardown_fixture),
+		cmocka_unit_test_setup_teardown(test_socket_udp_checksum_of_several_buffers, setup_fixture, teardown_fixture),
+		cmocka_unit_test_setup_teardown(test_socket_ignores_wrong_checksums, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(
 			test_socket_selector_is_asked_for_every_packet, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(test_socket_selector_without_a_path, setup_fixture, teardown_fixture),
