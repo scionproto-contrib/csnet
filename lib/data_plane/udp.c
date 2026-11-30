@@ -49,7 +49,7 @@ int scion_udp_serialize(struct scion_udp *udp, uint8_t *buf, uint16_t *len)
 	scion_store_be16(buf + 2, udp->dst_port);
 	scion_store_be16(buf + 4, scion_udp_len(udp));
 
-	// TODO calculate checksum
+	// The socket sets the checksum, which covers the SCION header and the data
 	scion_store_be16(buf + 6, 0);
 
 	return 0;

@@ -28,6 +28,7 @@
 #include "common/path_collection.h"
 #include "control_plane/network.h"
 #include "control_plane/topology.h"
+#include "data_plane/checksum.h"
 #include "data_plane/packet.h"
 #include "data_plane/path.h"
 #include "data_plane/scmp.h"
@@ -39,6 +40,7 @@
 #include "scion/scion_path.h"
 #include "scion/scion_policy.h"
 #include "scion/scion_selector.h"
+#include "util/endian.h"
 
 #ifndef MSG_CONFIRM
 #define MSG_CONFIRM 0
@@ -529,6 +531,13 @@ static ssize_t scion_sendmsg_path(
 		}
 
 		packet.payload_len = scion_udp_len(&udp_packet);
+
+		struct scion_checksum checksum;
+		scion_checksum_init(&checksum, &packet, packet.payload_len, SCION_PROTO_UDP);
+		scion_checksum_add(&checksum, udp_hdr, udp_hdr_len);
+		scion_checksum_add_iov(&checksum, msg->msg_iov, (size_t)msg->msg_iovlen, data_len);
+		scion_store_be16(udp_hdr + 6, scion_checksum_finish(&checksum));
+
 		iov[iov_len].iov_base = udp_hdr;
 		iov[iov_len].iov_len = udp_hdr_len;
 		iov_len++;
@@ -1093,6 +1102,19 @@ ssize_t scion_recvmsg(
 		} else {
 			// Ignore packet
 			goto cleanup_packet;
+		}
+
+		// The checksum of a UDP message covers the whole message, so it is only verified if the message fit in the
+		// buffers. The message starts in the head buffer and continues at the start of the buffers of the caller.
+		if (!truncated && packet.next_hdr == SCION_PROTO_UDP) {
+			struct scion_checksum checksum;
+			scion_checksum_init(&checksum, &packet, packet.payload_len, packet.next_hdr);
+			scion_checksum_add(&checksum, packet.payload, head_payload_len);
+			scion_checksum_add_iov(&checksum, msg->msg_iov, (size_t)msg->msg_iovlen, payload_len - head_payload_len);
+			if (scion_checksum_finish(&checksum) != 0) {
+				// Ignore packet
+				goto cleanup_packet;
+			}
 		}
 
 		// Determine sender address
