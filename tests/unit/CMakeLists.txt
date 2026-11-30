@@ -25,6 +25,7 @@ add_executable(unit_tests
         control_plane/test_segment.c
         control_plane/test_topology.c
         control_plane/test_trc.c
+        data_plane/test_checksum.c
         data_plane/test_packet.c
         data_plane/test_path.c
         data_plane/test_path_cache.c

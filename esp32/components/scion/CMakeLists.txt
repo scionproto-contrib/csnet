@@ -36,6 +36,7 @@ set(SOURCES
         ${LIB}/common/hop_field.c
         ${LIB}/common/info_field.c
         ${LIB}/common/path_collection.c
+        ${LIB}/data_plane/checksum.c
         ${LIB}/data_plane/scmp.c
         ${LIB}/data_plane/path.c
         ${LIB}/data_plane/path_cache.c
