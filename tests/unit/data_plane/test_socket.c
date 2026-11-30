@@ -1323,6 +1323,62 @@ static void test_socket_udp_checksum_of_several_buffers(void **state)
 	assert_int_equal(verify_checksum(packet, (size_t)length), 0);
 }
 
+// The checksum of an SCMP message is in the buffers of the caller, which are not changed. The header of the message
+// can be split over them.
+static void test_socket_scmp_checksum_is_sent(void **state)
+{
+	struct socket_fixture *fixture = *state;
+	struct scion_socket *sender = open_socket(fixture, SCION_SOCK_RAW, SCION_PROTO_SCMP);
+	struct scion_socket *receiver = open_socket(fixture, SCION_SOCK_RAW, SCION_PROTO_SCMP);
+	bind_loopback(sender);
+	bind_loopback(receiver);
+	struct sockaddr_in receiver_addr = bound_address(receiver);
+	set_receive_timeout(receiver, 1000);
+
+	uint8_t data[] = { 1, 2, 3 };
+	struct scion_scmp_echo echo = {
+		.type = SCION_SCMP_TYPE_ECHO_REQUEST, .id = 7, .seqno = 3, .data = data, .data_length = sizeof(data)
+	};
+	uint8_t request[scion_scmp_echo_len(&echo)];
+	assert_int_equal(scion_scmp_echo_serialize(&echo, request, sizeof(request)), 0);
+	request[2] = 0xde;
+	request[3] = 0xad;
+	uint8_t original[sizeof(request)];
+	memcpy(original, request, sizeof(request));
+
+	struct iovec iov[] = { { .iov_base = request, .iov_len = 1 }, { .iov_base = request + 1, .iov_len = 0 },
+		{ .iov_base = request + 1, .iov_len = 2 }, { .iov_base = request + 3, .iov_len = sizeof(request) - 3 } };
+	struct msghdr msg = {
+		.msg_name = &receiver_addr, .msg_namelen = sizeof(receiver_addr), .msg_iov = iov, .msg_iovlen = 4
+	};
+	assert_int_equal(scion_sendmsg(sender, &msg, 0, local_ia_of(fixture), NULL), (ssize_t)sizeof(request));
+	assert_memory_equal(request, original, sizeof(request));
+
+	uint8_t packet[128];
+	ssize_t length = recv(receiver->socket_fd, packet, sizeof(packet), 0);
+	assert_true(length > (ssize_t)sizeof(request));
+	assert_int_equal(verify_checksum(packet, (size_t)length), 0);
+
+	// Only the checksum differs from the message of the caller
+	const uint8_t *message = packet + length - sizeof(request);
+	assert_memory_equal(message, request, 2);
+	assert_memory_equal(message + 4, request + 4, sizeof(request) - 4);
+}
+
+static void test_socket_scmp_message_shorter_than_header(void **state)
+{
+	struct socket_fixture *fixture = *state;
+	struct scion_socket *sender = open_socket(fixture, SCION_SOCK_RAW, SCION_PROTO_SCMP);
+	struct scion_socket *receiver = open_socket(fixture, SCION_SOCK_RAW, SCION_PROTO_SCMP);
+	bind_loopback(receiver);
+	struct sockaddr_in receiver_addr = bound_address(receiver);
+
+	const uint8_t message[] = { 0x80, 0x00, 0x00 };
+	assert_int_equal(scion_sendto(sender, message, sizeof(message), 0, (struct sockaddr *)&receiver_addr,
+						 sizeof(receiver_addr), local_ia_of(fixture), NULL),
+		SCION_ERR_PACKET_FIELD_INVALID);
+}
+
 static void test_socket_ignores_wrong_checksums(void **state)
 {
 	struct socket_fixture *fixture = *state;
@@ -1349,6 +1405,36 @@ static void test_socket_ignores_wrong_checksums(void **state)
 	inject_packet(&receiver_addr, changed, length);
 
 	assert_only_valid_packet_received(sender, receiver, local_ia);
+}
+
+// An SCMP error with a wrong checksum does not reach the handler.
+static void test_socket_ignores_wrong_scmp_checksums(void **state)
+{
+	struct socket_fixture *fixture = *state;
+	struct scion_socket *generator = open_socket(fixture, SCION_SOCK_RAW, SCION_PROTO_SCMP);
+	struct scion_socket *sock = open_socket(fixture, SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	bind_loopback(generator);
+	bind_loopback(sock);
+	struct sockaddr_in sock_addr = bound_address(sock);
+	set_receive_timeout(sock, 1000);
+
+	struct scmp_error_record record = { 0 };
+	struct scion_scmp_error_handler handler = { .fn = record_scmp_error, .ctx = &record };
+	assert_int_equal(scion_setsockerrhandler(sock, &handler), 0);
+
+	const uint8_t error[] = { 0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xaa, 0xbb };
+	assert_int_equal(scion_sendto(generator, error, sizeof(error), 0, (struct sockaddr *)&sock_addr, sizeof(sock_addr),
+						 local_ia_of(fixture), NULL),
+		(ssize_t)sizeof(error));
+	uint8_t packet[128];
+	ssize_t length = recv(sock->socket_fd, packet, sizeof(packet), 0);
+	assert_true(length > 0);
+	packet[length - 1] ^= 0x01;
+	inject_packet(&sock_addr, packet, (size_t)length);
+
+	char buf[16];
+	assert_int_equal(scion_recv(sock, buf, sizeof(buf), MSG_DONTWAIT), SCION_ERR_WOULD_BLOCK);
+	assert_int_equal(record.calls, 0);
 }
 
 struct recording_ctx {
@@ -1667,7 +1753,10 @@ int run_socket_tests(void)
 		cmocka_unit_test_setup_teardown(test_socket_peek_skips_ignored_packets, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(test_socket_udp_checksum_is_sent, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(test_socket_udp_checksum_of_several_buffers, setup_fixture, teardown_fixture),
+		cmocka_unit_test_setup_teardown(test_socket_scmp_checksum_is_sent, setup_fixture, teardown_fixture),
+		cmocka_unit_test_setup_teardown(test_socket_scmp_message_shorter_than_header, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(test_socket_ignores_wrong_checksums, setup_fixture, teardown_fixture),
+		cmocka_unit_test_setup_teardown(test_socket_ignores_wrong_scmp_checksums, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(
 			test_socket_selector_is_asked_for_every_packet, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(test_socket_selector_without_a_path, setup_fixture, teardown_fixture),

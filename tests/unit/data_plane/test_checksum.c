@@ -51,9 +51,20 @@ static const uint8_t udp_ipv6_packet[] = {
 	0x6f,
 };
 
+// SCMP echo request from 198.51.100.7 to 192.0.2.1, identifier 0x1234, sequence number 7 and the data "abc", checksum
+// 0xbb18
+static const uint8_t scmp_echo_packet[] = {
+	0x00, 0x00, 0x00, 0x01, 0xca, 0x09, 0x00, 0x0b,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xff, 0x00,
+	0x00, 0x00, 0x01, 0x10, 0x00, 0x02, 0xff, 0x00,
+	0x00, 0x00, 0x02, 0x22, 0xc0, 0x00, 0x02, 0x01,
+	0xc6, 0x33, 0x64, 0x07, 0x80, 0x00, 0xbb, 0x18,
+	0x12, 0x34, 0x00, 0x07, 0x61, 0x62, 0x63,
+};
 // clang-format on
 
 #define UDP_CHECKSUM_OFFSET 6
+#define SCMP_CHECKSUM_OFFSET 2
 
 // Computes the checksum of the message of a packet with its checksum field set to 0, as a sender does.
 static void assert_checksum(const uint8_t *buf, size_t len, size_t checksum_offset, uint16_t expected)
@@ -95,10 +106,16 @@ static void test_checksum_udp_ipv6(void **)
 	assert_checksum(udp_ipv6_packet, sizeof(udp_ipv6_packet), UDP_CHECKSUM_OFFSET, 0x4dbc);
 }
 
+static void test_checksum_scmp(void **)
+{
+	assert_checksum(scmp_echo_packet, sizeof(scmp_echo_packet), SCMP_CHECKSUM_OFFSET, 0xbb18);
+}
+
 static void test_checksum_verifies_correct_messages(void **)
 {
 	assert_int_equal(verify(udp_ipv4_packet, sizeof(udp_ipv4_packet)), 0);
 	assert_int_equal(verify(udp_ipv6_packet, sizeof(udp_ipv6_packet)), 0);
+	assert_int_equal(verify(scmp_echo_packet, sizeof(scmp_echo_packet)), 0);
 }
 
 // The checksum covers the pseudo-header, so a change of an address is detected as well as a change of the message.
@@ -164,6 +181,7 @@ int run_checksum_tests(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_checksum_udp_ipv4),
 		cmocka_unit_test(test_checksum_udp_ipv6),
+		cmocka_unit_test(test_checksum_scmp),
 		cmocka_unit_test(test_checksum_verifies_correct_messages),
 		cmocka_unit_test(test_checksum_detects_changes),
 		cmocka_unit_test(test_checksum_in_parts),

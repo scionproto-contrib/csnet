@@ -20,6 +20,9 @@
 
 #include "scion/scion_scmp.h"
 
+// The type, code and checksum that every SCMP message starts with
+#define SCION_SCMP_HDR_LEN 4
+
 /*
  * Returns the type of an SCMP message, 0 if the buffer is too short.
  * A type that is not defined by the SCMP specification is returned as it is.
