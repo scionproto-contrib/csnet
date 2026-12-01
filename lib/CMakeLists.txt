@@ -199,6 +199,8 @@ target_link_options(scion PRIVATE ${LINKER_FLAGS})
 # enable additional flags in Release builds
 if (CMAKE_BUILD_TYPE STREQUAL "Release")
     target_compile_options(scion PRIVATE -O2)
+    # The compiler vectorizes the loop of the checksum only with -O3
+    set_source_files_properties(data_plane/checksum.c PROPERTIES COMPILE_OPTIONS -O3)
 endif ()
 
 # enable additional flags in Debug builds
