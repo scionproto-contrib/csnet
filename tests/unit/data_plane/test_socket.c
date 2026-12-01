@@ -1437,6 +1437,26 @@ static void test_socket_ignores_wrong_scmp_checksums(void **state)
 	assert_int_equal(record.calls, 0);
 }
 
+static void test_socket_ignores_unknown_versions(void **state)
+{
+	struct socket_fixture *fixture = *state;
+	struct scion_socket *sender = open_socket(fixture, SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	struct scion_socket *receiver = open_socket(fixture, SCION_SOCK_DGRAM, SCION_PROTO_UDP);
+	bind_loopback(sender);
+	bind_loopback(receiver);
+	struct sockaddr_in receiver_addr = bound_address(receiver);
+	scion_ia local_ia = local_ia_of(fixture);
+	set_receive_timeout(receiver, 1000);
+
+	// The version is not covered by the checksum
+	uint8_t packet[128];
+	size_t length = capture_packet(sender, receiver, "data", local_ia, packet, sizeof(packet));
+	packet[0] |= 0x10;
+	inject_packet(&receiver_addr, packet, length);
+
+	assert_only_valid_packet_received(sender, receiver, local_ia);
+}
+
 struct recording_ctx {
 	int calls;
 	const struct scion_path *last_current;
@@ -1757,6 +1777,7 @@ int run_socket_tests(void)
 		cmocka_unit_test_setup_teardown(test_socket_scmp_message_shorter_than_header, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(test_socket_ignores_wrong_checksums, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(test_socket_ignores_wrong_scmp_checksums, setup_fixture, teardown_fixture),
+		cmocka_unit_test_setup_teardown(test_socket_ignores_unknown_versions, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(
 			test_socket_selector_is_asked_for_every_packet, setup_fixture, teardown_fixture),
 		cmocka_unit_test_setup_teardown(test_socket_selector_without_a_path, setup_fixture, teardown_fixture),

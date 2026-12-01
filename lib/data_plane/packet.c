@@ -156,6 +156,11 @@ int scion_packet_deserialize(const uint8_t *buf, size_t buf_len, struct scion_pa
 	uint32_t firstline = scion_load_be32(buf);
 
 	packet->version = (uint8_t)(firstline >> 28 & 0xff);
+	if (packet->version != 0) {
+		// Only version 0 of the SCION header is defined
+		return SCION_ERR_PACKET_FIELD_INVALID;
+	}
+
 	packet->traffic_class = (uint8_t)(firstline >> 20 & 0xff);
 	packet->flow_id = firstline & 0xfffff;
 	packet->next_hdr = buf[4];
