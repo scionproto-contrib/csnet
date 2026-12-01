@@ -32,8 +32,10 @@ SHOWN_RUNS = 50
 
 
 def read_times(path):
+    """The median times of the benchmarks, which run several times (single runs count as their own median)."""
     with open(path) as f:
-        return {b["name"]: b["real_time"] for b in json.load(f)["benchmarks"]}
+        benchmarks = json.load(f)["benchmarks"]
+    return {b["run_name"]: b["real_time"] for b in benchmarks if b.get("aggregate_name", "median") == "median"}
 
 
 def read_history(path):
@@ -104,8 +106,9 @@ def main():
         lines += [
             f"Last run on main: commit {commit}, [workflow run]({run}).",
             "",
-            "Each round sends a packet over loopback and receives it. The overhead is the time that csnet",
-            f"adds to a plain UDP socket, see [Running the Benchmarks]({repo}#running-the-benchmarks).",
+            "Each round sends a packet over loopback and receives it. The times are the medians of 5 runs. The",
+            "overhead is the time that csnet adds to a plain UDP socket, see",
+            f"[Running the Benchmarks]({repo}#running-the-benchmarks).",
             "",
             "| Size | csnet | UDP | Overhead |",
             "|---:|---:|---:|---:|",
