@@ -1094,6 +1094,12 @@ ssize_t scion_recvmsg(
 			goto cleanup_packet;
 		}
 
+		// Packet is for another AS
+		if (scion_sock->network != NULL && packet.dst_ia != scion_sock->network->topology->ia) {
+			// Ignore packet
+			goto cleanup_packet;
+		}
+
 		// The part of the payload that was received, and the part of it that is in the head buffer
 		size_t payload_len = received_len - hdr_len;
 		if (payload_len > packet.payload_len) {
