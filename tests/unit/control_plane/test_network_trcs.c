@@ -13,6 +13,9 @@
 // limitations under the License.
 
 #include <cmocka.h>
+#include <psa/crypto.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -38,10 +41,13 @@ struct fixture {
 
 static struct fixture as_cert = { .name = "ISD1-ASff00_0_133.as.crt" };
 static struct fixture ca_cert = { .name = "ISD1-ASff00_0_133.ca.crt" };
+// A message signed with the key of the AS certificate (ECDSA with SHA-256)
+static struct fixture message = { .name = "message" };
+static struct fixture signature = { .name = "message.sig" };
 
 static int load_fixtures(void **)
 {
-	struct fixture *fixtures[] = { &as_cert, &ca_cert };
+	struct fixture *fixtures[] = { &as_cert, &ca_cert, &message, &signature };
 	for (size_t i = 0; i < sizeof(fixtures) / sizeof(fixtures[0]); i++) {
 		char path[512];
 		(void)snprintf(path, sizeof(path), "%s/%s", TEST_PKI_DATA_DIR, fixtures[i]->name);
@@ -156,6 +162,62 @@ static void test_update_trcs_without_trcs(void **)
 	assert_int_equal(scion_network_update_trcs(&net, 1, 1, 2, VALID_TIME), SCION_ERR_TRC_INVALID);
 }
 
+#define NUM_THREADS 8
+#define NUM_ROUNDS 20
+
+// Set once all the threads of a round are created, so that they initialize PSA at the same time
+static atomic_bool start;
+
+// What each client thread of the e2e test server_with_multiple_clients does: load the TRCs into its own network, verify
+// a certificate chain against them and a signature with the chain.
+static void *load_and_verify(void *)
+{
+	while (!atomic_load(&start)) {
+	}
+
+	struct scion_network net = { 0 };
+	struct scion_cert_chain chain;
+	struct iovec part = { .iov_base = message.data, .iov_len = message.len };
+	intptr_t failed = 1;
+	if (scion_network_load_trcs(&net, TRC_DIR) == 0
+		&& scion_cert_chain_parse(as_cert.data, as_cert.len, ca_cert.data, ca_cert.len, &chain) == 0) {
+		int ret = scion_network_verify_chain(&net, &chain, VALID_TIME);
+		if (ret == 0) {
+			ret = scion_cert_chain_verify_signature(
+				&chain, SCION_SIGNATURE_ALGORITHM_ECDSA_WITH_SHA256, &part, 1, signature.data, signature.len);
+		}
+		failed = ret != 0;
+		scion_cert_chain_free_members(&chain);
+	}
+	scion_network_free_trcs(&net);
+
+	return (void *)failed;
+}
+
+// Several threads initialize PSA, load TRCs and verify at the same time. Each round starts from an uninitialized PSA,
+// as the first initialization is the one that races.
+static void test_load_and_verify_concurrently(void **)
+{
+	size_t num_failed = 0;
+	for (size_t round = 0; round < NUM_ROUNDS; round++) {
+		mbedtls_psa_crypto_free();
+
+		atomic_store(&start, false);
+		pthread_t threads[NUM_THREADS];
+		for (size_t i = 0; i < NUM_THREADS; i++) {
+			assert_int_equal(pthread_create(&threads[i], NULL, load_and_verify, NULL), 0);
+		}
+		atomic_store(&start, true);
+		for (size_t i = 0; i < NUM_THREADS; i++) {
+			void *failed;
+			assert_int_equal(pthread_join(threads[i], &failed), 0);
+			num_failed += failed != NULL;
+		}
+	}
+
+	assert_int_equal(num_failed, 0);
+}
+
 int run_network_trcs_tests(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -168,6 +230,7 @@ int run_network_trcs_tests(void)
 		cmocka_unit_test(test_update_trcs_up_to_date),
 		cmocka_unit_test(test_update_trcs_trust_reset),
 		cmocka_unit_test(test_update_trcs_without_trcs),
+		cmocka_unit_test(test_load_and_verify_concurrently),
 	};
 
 	return cmocka_run_group_tests(tests, load_fixtures, NULL);
