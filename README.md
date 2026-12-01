@@ -184,7 +184,8 @@ ctest --extra-verbose -L benchmark --test-dir build-bench
 
 The benchmarks can also be run directly with `build-bench/benchmarks/benchmarks`, which takes the options of Google
 Benchmark. For example, `--benchmark_filter=<regex>` runs only some of them, and `--benchmark_format=json` prints the
-results as JSON. Two results can be compared with the `compare.py` script of Google Benchmark.
+results as JSON. Two results can be compared with the `compare.py` script of Google Benchmark. The CI runs them with
+`--benchmark_repetitions=5 --benchmark_report_aggregates_only=true` and reports the medians.
 
 The CI runs the benchmarks on every pull request and shows how they compare with the last run on `main` in the summary
 of the job.

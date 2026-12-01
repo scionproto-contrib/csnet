@@ -52,8 +52,17 @@ jobs:
           path: build
           key: ${{ steps.cache-build.outputs.cache-primary-key }}
 
+      # Shared runners vary by 10 to 20 percent between runs, so each benchmark runs 5 times and the median counts.
       - name: Run benchmarks
-        run: build/benchmarks/benchmarks --benchmark_out=benchmarks.json --benchmark_out_format=json
+        run: >
+          build/benchmarks/benchmarks --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
+          --benchmark_out=benchmarks.json --benchmark_out_format=json
+
+      # The comparison takes the medians only, under the names of the benchmarks, as each aggregate would be a benchmark
+      - name: Keep the medians
+        run: >
+          jq '.benchmarks |= map(select(.aggregate_name == "median") | .name = .run_name)'
+          benchmarks.json > medians.json
 
       # The results of the last push to main are kept in the cache. Like the build folder in the development
       # workflow, only pushes to main save it.
@@ -74,7 +83,7 @@ jobs:
         uses: benchmark-action/github-action-benchmark@v1
         with:
           tool: googlecpp
-          output-file-path: benchmarks.json
+          output-file-path: medians.json
           external-data-json-path: benchmark-data/benchmark-data.json
           alert-threshold: '150%'
           fail-on-alert: false
