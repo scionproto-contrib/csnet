@@ -362,6 +362,16 @@ static void test_deserialize_scion_packet_truncated_path(void **)
 	assert_int_equal(scion_packet_deserialize(buf, EMPTY_PATH_HDR_LEN + 2, &packet), SCION_ERR_NOT_ENOUGH_DATA);
 }
 
+// Only version 0 of the SCION header is defined.
+static void test_deserialize_scion_packet_unknown_version(void **)
+{
+	uint8_t buf[sizeof(empty_path_packet)];
+	memcpy(buf, empty_path_packet, sizeof(buf));
+	buf[0] |= 0x10;
+
+	assert_deserialize_fails(buf, sizeof(buf), SCION_ERR_PACKET_FIELD_INVALID);
+}
+
 int run_packet_tests(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -378,6 +388,7 @@ int run_packet_tests(void)
 		cmocka_unit_test(test_deserialize_scion_packet_empty_path_with_path_header),
 		cmocka_unit_test(test_deserialize_scion_packet_without_payload),
 		cmocka_unit_test(test_deserialize_scion_packet_truncated_path),
+		cmocka_unit_test(test_deserialize_scion_packet_unknown_version),
 	};
 
 	return cmocka_run_group_tests(tests, NULL, NULL);
