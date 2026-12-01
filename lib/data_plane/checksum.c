@@ -57,9 +57,24 @@ void scion_checksum_add(struct scion_checksum *checksum, const uint8_t *buf, siz
 	assert(buf || len == 0);
 
 	// The sum does not depend on the byte order (RFC 1071, section 2), so the words are added in the byte order of
-	// the host, 8 bytes at a time, and the folded sum is converted once
-	uint64_t sum = 0;
+	// the host, 8 bytes at a time, and the folded sum is converted once. Four independent sums of 8 bytes, which keep
+	// their carries, let the processor add in parallel. A carry out of 64 bits is worth 1, as 2^64 = 1 modulo 2^16 - 1.
+	uint64_t sums[4] = { 0 };
+	uint64_t carries[4] = { 0 };
 	size_t i = 0;
+	for (; i + 32 <= len; i += 32) {
+		for (size_t k = 0; k < 4; k++) {
+			uint64_t words;
+			(void)memcpy(&words, buf + i + 8 * k, sizeof(words));
+			sums[k] += words;
+			carries[k] += sums[k] < words;
+		}
+	}
+
+	uint64_t sum = 0;
+	for (size_t k = 0; k < 4; k++) {
+		sum += (sums[k] & 0xffffffff) + (sums[k] >> 32) + carries[k];
+	}
 	for (; i + 8 <= len; i += 8) {
 		uint64_t words;
 		(void)memcpy(&words, buf + i, sizeof(words));
