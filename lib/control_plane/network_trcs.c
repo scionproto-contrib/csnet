@@ -19,14 +19,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "control_plane/control_plane.h"
 #include "control_plane/network.h"
 #include "control_plane/network_trcs.h"
-#include "proto/control_plane/v1/cppki.pb-c.h"
-#include "util/http2_rpc.h"
-
-#define CHAINS_PATH "/proto.control_plane.v1.TrustMaterialService/Chains"
-#define TRC_PATH "/proto.control_plane.v1.TrustMaterialService/TRC"
-#define INITIAL_RPC_OUTPUT_BUFFER_SIZE 4096
 
 #define TRC_FILE_EXTENSION ".trc"
 #define PEM_TRC_HEADER "-----BEGIN TRC-----"
@@ -316,151 +311,17 @@ static bool is_requested_chain(
 		   && memcmp(key_id->p, subject_key_id, subject_key_id_len) == 0;
 }
 
-// Returns the first chain of a response that is the requested one and that the network verifies
-static int find_verified_chain(const struct scion_network *net, const Proto__ControlPlane__V1__ChainsResponse *response,
-	scion_ia ia, const uint8_t *subject_key_id, size_t subject_key_id_len, time_t now, struct scion_cert_chain *chain)
-{
-	for (size_t i = 0; i < response->n_chains; i++) {
-		const Proto__ControlPlane__V1__Chain *pb_chain = response->chains[i];
-		int ret = scion_cert_chain_parse(
-			pb_chain->as_cert.data, pb_chain->as_cert.len, pb_chain->ca_cert.data, pb_chain->ca_cert.len, chain);
-		if (ret == SCION_ERR_MEM_ALLOC_FAIL) {
-			return ret;
-		}
-		if (ret != 0) {
-			continue;
-		}
-
-		if (is_requested_chain(chain, ia, subject_key_id, subject_key_id_len)) {
-			ret = scion_network_verify_chain(net, chain, now);
-			if (ret == 0) {
-				return 0;
-			}
-		}
-
-		scion_cert_chain_free_members(chain);
-		if (ret == SCION_ERR_MEM_ALLOC_FAIL) {
-			return ret;
-		}
-	}
-
-	return SCION_ERR_CERT_CHAIN_UNVERIFIED;
-}
-
-int scion_network_fetch_chain(const struct scion_network *net, scion_ia ia, const uint8_t *subject_key_id,
-	size_t subject_key_id_len, time_t now, struct scion_cert_chain *chain)
+int scion_network_verify_requested_chain(const struct scion_network *net, struct scion_cert_chain *chain, scion_ia ia,
+	const uint8_t *subject_key_id, size_t subject_key_id_len, time_t now)
 {
 	assert(net);
-	assert(subject_key_id);
 	assert(chain);
+	assert(subject_key_id);
 
-	Google__Protobuf__Timestamp date = GOOGLE__PROTOBUF__TIMESTAMP__INIT;
-	date.seconds = (int64_t)now;
-	Proto__ControlPlane__V1__ChainsRequest request = PROTO__CONTROL_PLANE__V1__CHAINS_REQUEST__INIT;
-	request.isd_as = ia;
-	request.subject_key_id.data = (uint8_t *)subject_key_id;
-	request.subject_key_id.len = subject_key_id_len;
-	request.date = &date;
-
-	size_t request_len = proto__control_plane__v1__chains_request__get_packed_size(&request);
-	uint8_t *request_buf = malloc(request_len);
-	if (request_buf == NULL) {
-		return SCION_ERR_MEM_ALLOC_FAIL;
+	if (!is_requested_chain(chain, ia, subject_key_id, subject_key_id_len)) {
+		return SCION_ERR_CERT_CHAIN_UNVERIFIED;
 	}
-	(void)proto__control_plane__v1__chains_request__pack(&request, request_buf);
-
-	const struct scion_topology *topology = net->topology;
-	http2_rpc_handle hd;
-	int ret = http2_rpc_handle_init(
-		&hd, (struct sockaddr *)&topology->cs_addr, topology->cs_addr_len, INITIAL_RPC_OUTPUT_BUFFER_SIZE);
-	if (ret != 0) {
-		goto free_request;
-	}
-
-	ret = http2_rpc_request(&hd, CHAINS_PATH, request_buf, request_len);
-	if (ret != 0) {
-		goto free_handle;
-	}
-
-	if (hd.grpc_status_code != 0) {
-		ret = http2_rpc_grpc_status_to_error(hd.grpc_status_code);
-		goto free_handle;
-	}
-
-	Proto__ControlPlane__V1__ChainsResponse *response = proto__control_plane__v1__chains_response__unpack(
-		NULL, hd.bytes_written, (const uint8_t *)hd.output_buffer);
-	if (response == NULL) {
-		ret = SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
-		goto free_handle;
-	}
-
-	ret = find_verified_chain(net, response, ia, subject_key_id, subject_key_id_len, now, chain);
-	proto__control_plane__v1__chains_response__free_unpacked(response, NULL);
-
-free_handle:
-	http2_rpc_handle_free(&hd);
-
-free_request:
-	free(request_buf);
-
-	return ret;
-}
-
-// Fetches a TRC from the control service
-static int fetch_trc(
-	const struct scion_topology *topology, scion_isd isd, uint64_t base, uint64_t serial, struct scion_trc *trc)
-{
-	Proto__ControlPlane__V1__TRCRequest request = PROTO__CONTROL_PLANE__V1__TRCREQUEST__INIT;
-	request.isd = isd;
-	request.base_number = base;
-	request.serial = serial;
-
-	size_t request_len = proto__control_plane__v1__trcrequest__get_packed_size(&request);
-	uint8_t *request_buf = malloc(request_len);
-	if (request_buf == NULL) {
-		return SCION_ERR_MEM_ALLOC_FAIL;
-	}
-	(void)proto__control_plane__v1__trcrequest__pack(&request, request_buf);
-
-	http2_rpc_handle hd;
-	int ret = http2_rpc_handle_init(
-		&hd, (struct sockaddr *)&topology->cs_addr, topology->cs_addr_len, INITIAL_RPC_OUTPUT_BUFFER_SIZE);
-	if (ret != 0) {
-		goto free_request;
-	}
-
-	ret = http2_rpc_request(&hd, TRC_PATH, request_buf, request_len);
-	if (ret != 0) {
-		goto free_handle;
-	}
-
-	if (hd.grpc_status_code != 0) {
-		ret = http2_rpc_grpc_status_to_error(hd.grpc_status_code);
-		goto free_handle;
-	}
-
-	Proto__ControlPlane__V1__TRCResponse *response = proto__control_plane__v1__trcresponse__unpack(
-		NULL, hd.bytes_written, (const uint8_t *)hd.output_buffer);
-	if (response == NULL) {
-		ret = SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
-		goto free_handle;
-	}
-
-	// The control service answers with an empty TRC if it does not have the TRC
-	ret = response->trc.len == 0 ? SCION_ERR_TRC_INVALID : scion_trc_parse(response->trc.data, response->trc.len, trc);
-	if (ret == 0 && (trc->isd != isd || trc->base != base || trc->serial != serial)) {
-		scion_trc_free_members(trc);
-		ret = SCION_ERR_TRC_INVALID;
-	}
-	proto__control_plane__v1__trcresponse__free_unpacked(response, NULL);
-
-free_handle:
-	http2_rpc_handle_free(&hd);
-
-free_request:
-	free(request_buf);
-
-	return ret;
+	return scion_network_verify_chain(net, chain, now);
 }
 
 // Adds a TRC to a store if it is an update of a TRC of the store, and takes over its members if it does. Must be called
@@ -510,8 +371,14 @@ int scion_network_update_trcs(
 	for (uint64_t next_serial = latest_serial + 1; next_serial <= serial && ret == 0; next_serial++) {
 		// The store is not locked while the TRC is fetched, the TRC is verified with the store locked
 		struct scion_trc trc;
-		ret = fetch_trc(net->topology, isd, base, next_serial, &trc);
+		ret = scion_fetch_trc(net, isd, base, next_serial, &trc);
 		if (ret != 0) {
+			break;
+		}
+
+		if (trc.isd != isd || trc.base != base || trc.serial != next_serial) {
+			scion_trc_free_members(&trc);
+			ret = SCION_ERR_TRC_INVALID;
 			break;
 		}
 

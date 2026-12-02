@@ -20,7 +20,7 @@
 #include "control_plane/topology.h"
 #include "data_plane/underlay.h"
 #include "scion/scion.h"
-#include "test_topology.h"
+#include "test_topology_file.h"
 
 static void testdata_path(char *buf, size_t buf_len, const char *filename)
 {
@@ -180,7 +180,7 @@ static void test_topology_missing_interfaces_is_rejected(void **)
 	assert_load_rejected("missing_interfaces.json");
 }
 
-int run_topology_tests(void)
+int run_topology_file_tests(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test_teardown(test_topology_minimal, teardown_topology),

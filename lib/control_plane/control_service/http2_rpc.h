@@ -15,6 +15,7 @@
 #pragma once
 
 #include <nghttp2/nghttp2.h>
+#include <sys/socket.h>
 
 typedef struct http2_rpc_handle {
 	nghttp2_session *nghttp2_session;

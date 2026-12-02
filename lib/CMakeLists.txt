@@ -85,6 +85,10 @@ add_library(scion STATIC
         common/isd_as.c
         common/path_segment.c
         common/path_collection.c
+        control_plane/control_service/bootstrapper.c
+        control_plane/control_service/control_service.c
+        control_plane/control_service/http2_rpc.c
+        control_plane/control_service/topology_file.c
         control_plane/graph.c
         control_plane/segment.c
         control_plane/topology.c
@@ -93,7 +97,6 @@ add_library(scion STATIC
         control_plane/policy.c
         control_plane/path_collection.c
         control_plane/path_metadata.c
-        control_plane/bootstrapper.c
         control_plane/pki/cert.c
         control_plane/pki/cert_chain.c
         control_plane/pki/trc.c
@@ -108,7 +111,6 @@ add_library(scion STATIC
         data_plane/scmp.c
         data_plane/underlay.c
         util/addr.c
-        util/http2_rpc.c
         util/list.c
         util/map.c
         ${scion_proto_SOURCES}
