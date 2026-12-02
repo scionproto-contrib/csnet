@@ -26,6 +26,7 @@
 
 #include <scion/scion.h>
 #include <scion/scion_timestamp.h>
+#include <scion/scion_topology.h>
 
 // A buffer for the control message with the timestamps of the kernel. The union gives it the alignment of a control
 // message header, which a plain char array does not guarantee.

@@ -20,6 +20,7 @@
 #include "common/isd_as.h"
 #include "data_plane/path.h"
 #include "scion/scion.h"
+#include "scion/scion_topology.h"
 #include "util/list.h"
 
 #define SCION_INTERFACE_ANY ((scion_ifid)0)

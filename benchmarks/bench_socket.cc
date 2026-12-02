@@ -22,6 +22,7 @@
 
 extern "C" {
 #include "scion/scion.h"
+#include "scion/scion_topology.h"
 }
 
 // Each round sends a packet over loopback and receives it in the same thread, so it measures the cost of one send and

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "scion/scion.h"
+#include "scion/scion_topology.h"
 #include "util/endian.h"
 
 #include <arpa/inet.h>

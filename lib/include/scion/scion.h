@@ -360,46 +360,8 @@ void scion_ia_print(scion_ia ia);
  */
 void scion_addr_print(const struct sockaddr *addr, scion_ia ia);
 
-/**
- * @struct scion_topology
- *
- * @brief A topology context in SCION.
- *
- * Contains information about how to reach the SCION infrastructure.
- */
+// The topology of the local AS, see scion_topology.h.
 struct scion_topology;
-
-/**
- * Initializes a topology from a file.
- * @param[out] topology The resulting topology.
- * @param[in] path The path of the topology file.
- * @return 0 on success, a negative error code on failure.
- */
-int scion_topology_from_file(struct scion_topology **topology, const char *path);
-
-/**
- * Gets the IA from the topology.
- * @param[in] topo The topology.
- * @return The IA of the topology.
- */
-scion_ia scion_topology_get_local_ia(const struct scion_topology *topo);
-
-/**
- * Frees a topology.
- * @param[in] topo The topology to free.
- */
-void scion_topology_free(struct scion_topology *topo);
-
-/**
- * Tries to automatically bootstrap the topology and store it.
- * @param[in] topology_path The path used to store the topology file.
- * @return 0 on success, a negative error code on failure.
- *
- * @note Currently, only the DNS bootstrapping method is supported.
- *
- * @see [End Host Bootstrapping - DNS](https://docs.scion.org/en/latest/dev/design/endhost-bootstrap.html#dns)
- */
-int scion_bootstrap(const char *topology_path);
 
 /**
  * @struct scion_network

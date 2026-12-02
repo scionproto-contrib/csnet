@@ -34,6 +34,7 @@
 
 #include "scion/scion.h"
 #include "scion/scion_path.h"
+#include "scion/scion_topology.h"
 
 #ifdef CONFIG_CSNET_QUIC
 #include "simple_quic_client.h"

@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include <scion/scion.h>
+#include <scion/scion_topology.h>
 
 int main(int argc, char *argv[])
 {

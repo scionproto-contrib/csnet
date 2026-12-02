@@ -17,6 +17,7 @@
 #include <pthread.h>
 #include <scion/scion.h>
 #include <scion/scion_path.h>
+#include <scion/scion_topology.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
