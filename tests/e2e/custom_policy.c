@@ -21,6 +21,7 @@
 #include <scion/scion.h>
 #include <scion/scion_path.h>
 #include <scion/scion_policy.h>
+#include <scion/scion_topology.h>
 
 static bool has_nine_hops(struct scion_path *path, void *ctx)
 {

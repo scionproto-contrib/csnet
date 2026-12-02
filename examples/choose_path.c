@@ -19,6 +19,7 @@
 
 #include <scion/scion.h>
 #include <scion/scion_path.h>
+#include <scion/scion_topology.h>
 
 static bool select_path(struct scion_path *path, void *ctx)
 {

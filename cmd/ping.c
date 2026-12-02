@@ -20,6 +20,7 @@
 #include <scion/scion.h>
 #include <scion/scion_path.h>
 #include <scion/scion_scmp.h>
+#include <scion/scion_topology.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

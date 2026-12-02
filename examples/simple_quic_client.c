@@ -29,6 +29,7 @@
 
 #include <scion/scion.h>
 #include <scion/scion_quic.h>
+#include <scion/scion_topology.h>
 
 #include "simple_quic_client.h"
 

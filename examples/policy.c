@@ -21,6 +21,7 @@
 #include <scion/scion.h>
 #include <scion/scion_path.h>
 #include <scion/scion_policy.h>
+#include <scion/scion_topology.h>
 
 // The context is the number of hops that a path must have
 static bool has_num_hops(struct scion_path *path, void *ctx)

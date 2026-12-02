@@ -20,6 +20,7 @@
 
 #include <scion/scion.h>
 #include <scion/scion_scmp.h>
+#include <scion/scion_topology.h>
 
 bool received_scmp = false;
 

@@ -20,6 +20,7 @@
 #include <scion/scion.h>
 #include <scion/scion_path.h>
 #include <scion/scion_selector.h>
+#include <scion/scion_topology.h>
 
 // A selector that sends each packet over the next path, and skips the paths that are down. The context is the index of
 // the path to try first.
