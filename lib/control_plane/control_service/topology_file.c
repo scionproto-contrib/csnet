@@ -27,6 +27,7 @@
 #include "util/jsmn.h"
 
 #include "common/isd_as.h"
+#include "control_plane/control_plane.h"
 #include "control_plane/topology.h"
 #include "data_plane/path.h"
 
@@ -371,6 +372,7 @@ static int scion_topology_from_stream(struct scion_topology **topology, FILE *f)
 	topology_storage->ia = 0;
 	topology_storage->local_core = false;
 	topology_storage->cs_addr_len = 0;
+	topology_storage->control_plane = &scion_control_service;
 	topology_storage->border_routers = scion_list_create(SCION_LIST_CUSTOM_FREE(scion_free_border_router));
 
 	// load json
