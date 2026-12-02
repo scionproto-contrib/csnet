@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "common/path_collection.h"
+#include "control_plane/control_plane.h"
 #include "control_plane/graph.h"
 #include "control_plane/network.h"
 #include "control_plane/segment.h"
@@ -27,7 +28,7 @@
 
 /**
  * Returns a list of available paths between a given source AS and a given destination AS by
- * fetching the required path segments from the local Control Server.
+ * fetching the required path segments from the control plane of the local AS.
  *
  * Arguments:
  *      - struct scion_network *network: Pointer to the SCION network.
@@ -74,67 +75,19 @@ int scion_path_collection_fetch(
 		goto exit;
 	}
 
-	bool src_is_core = scion_topology_is_local_as_core(topology);
-	bool dst_is_core;
-	ret = scion_dst_core_check(topology, src, dst);
-	if (ret < 0) {
-		goto exit;
-	} else if (ret == 0) {
-		dst_is_core = false;
-	} else {
-		dst_is_core = true;
-	}
-
-	struct scion_split_segments split_requests;
-	ret = scion_split_segments(src, src_is_core, dst, dst_is_core, &split_requests);
-	if (ret != 0) {
-		goto exit;
-	}
-
 	struct scion_path_segment_list ups_list;
 	struct scion_path_segment_list cores_list;
 	struct scion_path_segment_list downs_list;
-
-	if (split_requests.has_up) {
-		ret = scion_path_segments_lookup(network, split_requests.up_src, split_requests.up_dst, &ups_list);
-		if (ret != 0) {
-			goto cleanup_ups;
-		}
-	} else {
-		ups_list.list = NULL;
-		ups_list.length = 0;
-	}
-
-	if (split_requests.has_core) {
-		ret = scion_path_segments_lookup(network, split_requests.core_src, split_requests.core_dst, &cores_list);
-		if (ret != 0) {
-			goto cleanup_cores;
-		}
-	} else {
-		cores_list.list = NULL;
-		cores_list.length = 0;
-	}
-
-	if (split_requests.has_down) {
-		ret = scion_path_segments_lookup(network, split_requests.down_src, split_requests.down_dst, &downs_list);
-		if (ret != 0) {
-			goto cleanup_downs;
-		}
-	} else {
-		downs_list.list = NULL;
-		downs_list.length = 0;
+	ret = scion_fetch_segments(network, src, dst, &ups_list, &cores_list, &downs_list);
+	if (ret != 0) {
+		goto exit;
 	}
 
 	ret = scion_build_paths(src, dst, network->topology, ups_list.list, ups_list.length, cores_list.list,
 		cores_list.length, downs_list.list, downs_list.length, new_paths->list, opt);
 
-cleanup_downs:
 	scion_free_pathseglist_internal(&downs_list);
-
-cleanup_cores:
 	scion_free_pathseglist_internal(&cores_list);
-
-cleanup_ups:
 	scion_free_pathseglist_internal(&ups_list);
 
 exit:

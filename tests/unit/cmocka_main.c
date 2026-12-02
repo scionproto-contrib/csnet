@@ -17,13 +17,14 @@
 #include "common/test_hop_field.h"
 #include "common/test_info_field.h"
 #include "common/test_isd_as.h"
+#include "control_plane/control_service/test_control_service.h"
+#include "control_plane/control_service/test_topology_file.h"
 #include "control_plane/test_cert_chain.h"
 #include "control_plane/test_graph.h"
 #include "control_plane/test_network_trcs.h"
 #include "control_plane/test_path_metadata.h"
 #include "control_plane/test_policy.h"
 #include "control_plane/test_segment.h"
-#include "control_plane/test_topology.h"
 #include "control_plane/test_trc.h"
 #include "data_plane/test_checksum.h"
 #include "data_plane/test_packet.h"
@@ -55,7 +56,8 @@ int main(void)
 	failed += run_path_metadata_tests();
 	failed += run_policy_tests();
 	failed += run_segment_tests();
-	failed += run_topology_tests();
+	failed += run_control_service_tests();
+	failed += run_topology_file_tests();
 	failed += run_trc_tests();
 	failed += run_list_tests();
 	failed += run_addr_tests();

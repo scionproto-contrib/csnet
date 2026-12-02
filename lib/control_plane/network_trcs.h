@@ -47,15 +47,16 @@ bool scion_network_has_trcs(const struct scion_network *net);
 int scion_network_verify_chain(const struct scion_network *net, struct scion_cert_chain *chain, time_t now);
 
 /*
- * Fetches the certificate chains of an AS with a subject key ID from the control service, and returns the first one
- * that the network verifies at a time. Returns SCION_ERR_CERT_CHAIN_UNVERIFIED if none of them can be verified.
+ * Verifies a certificate chain that the control plane returned for a request: it must be the chain of an AS with a
+ * subject key ID, and the network must verify it at a time, see scion_network_verify_chain(). Returns
+ * SCION_ERR_CERT_CHAIN_UNVERIFIED if it is not the requested chain or cannot be verified.
  */
-int scion_network_fetch_chain(const struct scion_network *net, scion_ia ia, const uint8_t *subject_key_id,
-	size_t subject_key_id_len, time_t now, struct scion_cert_chain *chain);
+int scion_network_verify_requested_chain(const struct scion_network *net, struct scion_cert_chain *chain, scion_ia ia,
+	const uint8_t *subject_key_id, size_t subject_key_id_len, time_t now);
 
 /*
  * Updates the TRCs of an ISD up to a TRC, as far as the network does not have it: fetches the TRCs after the latest TRC
- * of the ISD from the control service, and adds each that is valid at a time and an update of the TRC before it.
+ * of the ISD from the control plane, and adds each that is valid at a time and an update of the TRC before it.
  * Returns SCION_ERR_TRC_INVALID if a TRC is not such an update, also if the network has no TRC of the ISD with the
  * same base number.
  */

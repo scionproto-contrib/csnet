@@ -17,13 +17,14 @@ add_executable(unit_tests
         common/test_hop_field.c
         common/test_info_field.c
         common/test_isd_as.c
+        control_plane/control_service/test_control_service.c
+        control_plane/control_service/test_topology_file.c
         control_plane/test_cert_chain.c
         control_plane/test_graph.c
         control_plane/test_network_trcs.c
         control_plane/test_path_metadata.c
         control_plane/test_policy.c
         control_plane/test_segment.c
-        control_plane/test_topology.c
         control_plane/test_trc.c
         data_plane/test_checksum.c
         data_plane/test_packet.c

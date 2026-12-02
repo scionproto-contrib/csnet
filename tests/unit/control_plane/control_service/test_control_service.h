@@ -14,4 +14,4 @@
 
 #pragma once
 
-int run_topology_tests(void);
+int run_control_service_tests(void);

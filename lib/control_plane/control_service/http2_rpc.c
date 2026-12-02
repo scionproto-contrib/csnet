@@ -29,8 +29,8 @@
 #include <nghttp2/nghttp2.h>
 #include <zlib.h>
 
+#include "control_plane/control_service/http2_rpc.h"
 #include "scion/scion.h"
-#include "util/http2_rpc.h"
 
 // MAKE_NV based on nghttp2 - HTTP/2 client tutorial, by Tatsuhiro Tsujikawa
 // https://nghttp2.org/documentation/tutorial-client.html

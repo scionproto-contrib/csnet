@@ -19,6 +19,9 @@ get_filename_component(CSNET_DIR ${CSNET_DIR} ABSOLUTE)
 set(LIB ${CSNET_DIR}/lib)
 
 set(SOURCES
+        ${LIB}/control_plane/control_service/control_service.c
+        ${LIB}/control_plane/control_service/http2_rpc.c
+        ${LIB}/control_plane/control_service/topology_file.c
         ${LIB}/control_plane/segment.c
         ${LIB}/control_plane/pki/cert.c
         ${LIB}/control_plane/pki/cert_chain.c
@@ -48,7 +51,6 @@ set(SOURCES
         ${LIB}/data_plane/udp.c
         ${LIB}/error.c
         ${LIB}/util/addr.c
-        ${LIB}/util/http2_rpc.c
         ${LIB}/util/list.c
         ${LIB}/util/map.c
 )

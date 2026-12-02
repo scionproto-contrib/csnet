@@ -22,140 +22,14 @@
 
 #include "common/isd_as.h"
 #include "common/path_segment.h"
-#include "control_plane/graph.h"
+#include "control_plane/control_plane.h"
 #include "control_plane/network_trcs.h"
 #include "control_plane/segment.h"
 #include "proto/control_plane/v1/cppki.pb-c.h"
 #include "proto/control_plane/v1/seg.pb-c.h"
-#include "util/http2_rpc.h"
 #include "util/map.h"
 
-#define SEGMENTS_PATH "/proto.control_plane.v1.SegmentLookupService/Segments"
-#define INITIAL_RPC_OUTPUT_BUFFER_SIZE (2 << 15)
-
 #define INTERFACE_KEY_SIZE 8
-
-static int set_split_seg(struct scion_split_segments *split_seg, bool has_up, scion_ia up_src, scion_ia up_dst,
-	bool has_core, scion_ia core_src, scion_ia core_dst, bool has_down, scion_ia down_src, scion_ia down_dst)
-{
-	assert(split_seg);
-
-	split_seg->has_up = has_up;
-	split_seg->up_src = up_src;
-	split_seg->up_dst = up_dst;
-	split_seg->has_core = has_core;
-	split_seg->core_src = core_src;
-	split_seg->core_dst = core_dst;
-	split_seg->has_down = has_down;
-	split_seg->down_src = down_src;
-	split_seg->down_dst = down_dst;
-	return 0;
-}
-
-/*
- * Splits the segment request from a source AS to a Destionation AS into an UP segment request,
- * an CORE segment request and a DOWN segment request. Depending on the case, not all segments are needed.
- *
- * Cases:
- * (1) Source and destination are in the same AS.
- *      Result: empty path, we are in the same AS.
- *
- * (2) Source and destination are Core ASes.
- *      Result: [(src to dst, CORE)]
- *
- * (3) Source and destination are in the same ISD. Only the source is a Core AS.
- *      Result: [(src to dst_wildcard, CORE), (dst_wildcard to dst, DOWN)]
- *
- *      - Potential Optimization if we can determine that source is the only Core AS in the ISD:
- *        [(src to dst, DOWN)]
- *
- * (4) Source and destination are in the same ISD. Only the destination is a Core AS.
- *      Result: [(src to dst_wildcard, UP), (dst_wildcard to dst, CORE)]
- *
- *      - Potential Optimization if we can determine that destination is the only Core AS in the ISD:
- *        [(src to dst, UP)]
- *
- * (5) Source and destination are in the same ISD. Neither are Core ASes.
- *      Result: [(src to src_wildcard, UP), (src_wildcard to dst_wildcard, CORE), (dst_wildcard to dst, DOWN)]
- *
- *      - Potential Optimization if we can determine that there is the only one Core AS in the ISD:
- *      [(src to src_wildcard, UP), (dst_wildcard to dst, DOWN)]
- *
- * (6) Source and destination are not in the same ISD. Only the source is a Core AS.
- *      Result: [(src to dst_wildcard, CORE), (dst_wildcard to dst, DOWN)]
- *
- * (7) Source and destination are not in the same ISD. Only the destination is a Core AS.
- *      Result: [(src to src_wildcard, UP), (src_wildcard to dst, CORE)]
- *
- * (8) Source and destination are not in the same ISD. Neither are Core ASes.
- *      Result: [(src to src_wildcard, UP), (src_wildcard to dst_wildcard, CORE), (dst_wildcard to dst, DOWN)]
- *
- * Arguments:
- *      - ScionIA src: source AS.
- * 		- bool src_is_core: true if src AS is a core AS, false otherwise.
- *      - ScionIA dst: destination AS.
- * 		- bool dst_is_core: true if dst AS is a core AS, false otherwise.
- *      - struct scion_split_segments *split_seg: Pointer to a scion_split_segments struct into which the result will be
- * stored. Returns:
- *      - An integer status code, 0 for success or an error code as defined in error.h.
- */
-int scion_split_segments(
-	scion_ia src, bool src_is_core, scion_ia dst, bool dst_is_core, struct scion_split_segments *split_seg)
-{
-	assert(split_seg);
-	int ret;
-
-	if (src == dst) {
-		// Case (1)
-		ret = set_split_seg(split_seg, false, 0, 0, false, 0, 0, false, 0, 0);
-		return ret;
-	}
-
-	if (src_is_core && dst_is_core) {
-		// Case (2)
-		ret = set_split_seg(split_seg, false, 0, 0, true, src, dst, false, 0, 0);
-		return ret;
-	}
-
-	scion_isd src_isd = scion_ia_get_isd(src);
-	scion_isd dst_isd = scion_ia_get_isd(dst);
-
-	if (src_isd == dst_isd) {
-		scion_ia wildcard = scion_ia_to_wildcard(src);
-		if (src_is_core) {
-			// Case (3), Optimizations not yet handled
-			ret = set_split_seg(split_seg, false, 0, 0, true, src, wildcard, true, wildcard, dst);
-			return ret;
-		} else if (dst_is_core) {
-			// Case (4), Optimizations not yet handled
-			ret = set_split_seg(split_seg, true, src, wildcard, true, wildcard, dst, false, 0, 0);
-			return ret;
-		} else {
-			// Case (5), Optimizations not yet handled
-			ret = set_split_seg(split_seg, true, src, wildcard, true, wildcard, wildcard, true, wildcard, dst);
-			return ret;
-		}
-	} else {
-		if (src_is_core) {
-			// Case (6)
-			scion_ia dst_wildcard = scion_ia_to_wildcard(dst);
-			ret = set_split_seg(split_seg, false, 0, 0, true, src, dst_wildcard, true, dst_wildcard, dst);
-			return ret;
-		} else if (dst_is_core) {
-			// Case (7)
-			scion_ia src_wildcard = scion_ia_to_wildcard(src);
-			ret = set_split_seg(split_seg, true, src, src_wildcard, true, src_wildcard, dst, false, 0, 0);
-			return ret;
-		} else {
-			// Case (8)
-			scion_ia src_wildcard = scion_ia_to_wildcard(src);
-			scion_ia dst_wildcard = scion_ia_to_wildcard(dst);
-			ret = set_split_seg(
-				split_seg, true, src, src_wildcard, true, src_wildcard, dst_wildcard, true, dst_wildcard, dst);
-			return ret;
-		}
-	}
-}
 
 // The certificate chains that verified the AS entries of the segments of one lookup
 struct chain_cache {
@@ -172,7 +46,7 @@ static void chain_cache_free_members(struct chain_cache *cache)
 	free(cache->chains);
 }
 
-// Returns the verified chain of an AS with a subject key ID, from the cache or else from the control service, after
+// Returns the verified chain of an AS with a subject key ID, from the cache or else from the control plane, after
 // updating the TRCs of the network to the one that the key ID refers to
 static int get_chain(const struct scion_network *net, struct chain_cache *cache,
 	const Proto__ControlPlane__V1__VerificationKeyID *key_id, time_t now, struct scion_cert_chain **chain)
@@ -205,7 +79,7 @@ static int get_chain(const struct scion_network *net, struct chain_cache *cache,
 		return SCION_ERR_MEM_ALLOC_FAIL;
 	}
 
-	ret = scion_network_fetch_chain(
+	ret = scion_fetch_chain(
 		net, key_id->isd_as, key_id->subject_key_id.data, key_id->subject_key_id.len, now, new_chain);
 	if (ret != 0) {
 		free(new_chain);
@@ -307,19 +181,13 @@ static int verify_segment(const struct scion_network *net, struct chain_cache *c
 	return ret;
 }
 
-static int protobuf_to_path_segments(const struct scion_network *net,
-	Proto__ControlPlane__V1__SegmentsResponse *pb_seg_response, struct scion_path_segment_list *result_list)
+int scion_path_segments_from_protobuf(const struct scion_network *net,
+	Proto__ControlPlane__V1__PathSegment *const *pb_segments, size_t n_segments,
+	struct scion_path_segment_list *result_list)
 {
 	assert(net);
-	assert(pb_seg_response);
-	assert(pb_seg_response->segments);
+	assert(n_segments == 0 || pb_segments);
 	assert(result_list);
-
-	result_list->type = (enum scion_segment_type)pb_seg_response->segments[0]->key;
-	Proto__ControlPlane__V1__SegmentsResponse__Segments *pb_segs_list = pb_seg_response->segments[0]->value;
-
-	assert(pb_segs_list);
-	assert(pb_segs_list->segments);
 
 	// Without TRCs, the segments cannot be verified, see scion_network_load_trcs()
 	bool verify = scion_network_has_trcs(net);
@@ -333,9 +201,9 @@ static int protobuf_to_path_segments(const struct scion_network *net,
 	struct chain_cache cache = { 0 };
 
 	result_list->length = 0;
-	result_list->list = malloc(pb_segs_list->n_segments * sizeof(*result_list->list));
-	for (size_t i = 0; i < pb_segs_list->n_segments; i++) {
-		Proto__ControlPlane__V1__PathSegment *curr_pb_seg = pb_segs_list->segments[i];
+	result_list->list = malloc(n_segments * sizeof(*result_list->list));
+	for (size_t i = 0; i < n_segments; i++) {
+		Proto__ControlPlane__V1__PathSegment *curr_pb_seg = pb_segments[i];
 
 		if (verify) {
 			ret = verify_segment(net, &cache, curr_pb_seg, now);
@@ -538,84 +406,6 @@ static int protobuf_to_path_segments(const struct scion_network *net,
 }
 
 /*
- *  Looks up the path segments required to build a path between a given source AS and destination AS
- *  by making the required gRPC calls to a SCION control server. If the network has TRCs, the segments that cannot be
- *  verified against them are left out.
- *
- * Arguments:
- * 		- const struct scion_network *net: The network, with the control server and the TRCs.
- * 		- ScionIA src: source AS.
- *      - ScionIA dst: destination AS.
- * 		- struct scion_path_segment_list *segments: Pointer to the scion_path_segment_list struct into which the result
- * will be saved.
- *
- * Returns:
- *      - An integer status code, 0 for success or an error code as defined in error.h.
- */
-int scion_path_segments_lookup(
-	const struct scion_network *net, scion_ia src, scion_ia dst, struct scion_path_segment_list *segments)
-{
-	assert(net);
-	assert(segments);
-
-	const struct scion_topology *topology = net->topology;
-	int ret;
-
-	// Initialize segments
-	segments->list = NULL;
-	segments->length = 0;
-	segments->type = UNSPECIFIED_SEGMENT;
-
-	Proto__ControlPlane__V1__SegmentsRequest seg_req = PROTO__CONTROL_PLANE__V1__SEGMENTS_REQUEST__INIT;
-	u_int8_t *msg_buf;
-	size_t len;
-
-	seg_req.src_isd_as = src;
-	seg_req.dst_isd_as = dst;
-
-	len = proto__control_plane__v1__segments_request__get_packed_size(&seg_req);
-	msg_buf = malloc(len);
-	(void)proto__control_plane__v1__segments_request__pack(&seg_req, msg_buf);
-
-	http2_rpc_handle hd;
-	ret = http2_rpc_handle_init(
-		&hd, (struct sockaddr *)&topology->cs_addr, topology->cs_addr_len, INITIAL_RPC_OUTPUT_BUFFER_SIZE);
-	if (ret != 0) {
-		goto cleanup_msg_buf;
-	}
-
-	ret = http2_rpc_request(&hd, SEGMENTS_PATH, msg_buf, len);
-	if (ret != 0) {
-		goto cleanup_rpc_handle;
-	}
-
-	if (hd.grpc_status_code != 0) {
-		ret = http2_rpc_grpc_status_to_error(hd.grpc_status_code);
-		goto cleanup_rpc_handle;
-	}
-
-	Proto__ControlPlane__V1__SegmentsResponse *response = proto__control_plane__v1__segments_response__unpack(
-		NULL, hd.bytes_written, (const uint8_t *)hd.output_buffer);
-	if (response == NULL) {
-		ret = SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
-		goto cleanup_rpc_handle;
-	}
-
-	if (response->n_segments > 0) {
-		ret = protobuf_to_path_segments(net, response, segments);
-	}
-	proto__control_plane__v1__segments_response__free_unpacked(response, NULL);
-
-cleanup_rpc_handle:
-	http2_rpc_handle_free(&hd);
-
-cleanup_msg_buf:
-	free(msg_buf);
-
-	return ret;
-}
-
-/*
  *  Frees the internal members provided scion_path_segment_list, including the scion_path_segment structs.
  *
  * Arguments:
@@ -632,102 +422,6 @@ void scion_free_pathseglist_internal(struct scion_path_segment_list *pathseg_lis
 		}
 		free(pathseg_list->list);
 	}
-}
-
-/*
- * By making a Segment Lookup, we can figure out if the destination AS is a core or not.
- * We have the following cases:
- * (1): src and dst are in different ISDs:
- * 		--> if a direct lookup wildcard(src)->dst succeeds, then dst is a core, else it's not.
- * (2): src and dst are in same ISD:
- * 		--> if a direct lookup wildcard(src)->dst should always succeed! We check the value of key
- * 			in the map:
- * 				if key == 3 --> Core segment -> dst is core,
- * 				if key != 3 --> Non-core segment -> dst is non-core,
- * 				if map is empty --> form our AS no core segments with destination dst make sense
- * 					(i.e. they don't exist), but as it succeeds, dst is core.
- *
- * Arguments:
- * 		- const char *hostname: Hostname of the control server.
- * 		- const char *ip: IP of the control server.
- * 		- int port: Port on which the control server is reachable.
- * 		- ScionIA src: source AS.
- *      - ScionIA dst: destination AS.
- *
- * Returns:
- *      - An integer status code, 0 if dst is a non-core AS, 1 if dst is a core AS and
- * 		  otherwise an error code as defined in error.h.
- */
-int scion_dst_core_check(const struct scion_topology *topology, scion_ia src, scion_ia dst)
-{
-	assert(topology);
-	int ret;
-
-	bool single_isd = (scion_ia_get_isd(src) == scion_ia_get_isd(dst));
-
-	Proto__ControlPlane__V1__SegmentsRequest seg_req = PROTO__CONTROL_PLANE__V1__SEGMENTS_REQUEST__INIT;
-	u_int8_t *msg_buf;
-	size_t len;
-
-	seg_req.src_isd_as = scion_ia_to_wildcard(src);
-	seg_req.dst_isd_as = dst;
-
-	len = proto__control_plane__v1__segments_request__get_packed_size(&seg_req);
-	msg_buf = malloc(len);
-	(void)proto__control_plane__v1__segments_request__pack(&seg_req, msg_buf);
-
-	http2_rpc_handle hd;
-	ret = http2_rpc_handle_init(
-		&hd, (struct sockaddr *)&topology->cs_addr, topology->cs_addr_len, INITIAL_RPC_OUTPUT_BUFFER_SIZE);
-	if (ret != 0) {
-		free(msg_buf);
-		return ret;
-	}
-
-	ret = http2_rpc_request(&hd, SEGMENTS_PATH, msg_buf, len);
-	if (ret != 0) {
-		free(msg_buf);
-		http2_rpc_handle_free(&hd);
-		return ret;
-	}
-
-	if (single_isd) {
-		if (hd.grpc_status_code == 0) {
-			Proto__ControlPlane__V1__SegmentsResponse *response = proto__control_plane__v1__segments_response__unpack(
-				NULL, hd.bytes_written, (const uint8_t *)hd.output_buffer);
-			if (response == NULL) {
-				ret = SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
-			} else if (response->n_segments > 0) {
-				int32_t seg_type = response->segments[0]->key;
-				if (seg_type == 3) {
-					// segment type 3 == Core segment
-					ret = 1;
-				} else {
-					ret = 0;
-				}
-			} else {
-				// TODO: check this again
-				// if it succeeds, i.e. status code 0, but has no segments, it has to be core.
-				// Non-core always needs at least one segment otherwise it's disconnected. Which can't be.
-				ret = 1;
-			}
-			proto__control_plane__v1__segments_response__free_unpacked(response, NULL);
-		} else {
-			ret = http2_rpc_grpc_status_to_error(hd.grpc_status_code);
-		}
-	} else {
-		if (hd.grpc_status_code == 0) {
-			ret = 1;
-		} else if (hd.grpc_status_code == 2) {
-			ret = 0;
-		} else {
-			ret = http2_rpc_grpc_status_to_error(hd.grpc_status_code);
-		}
-	}
-
-	free(msg_buf);
-	http2_rpc_handle_free(&hd);
-	return ret;
 }
 
 size_t scion_pathsegment_list_byte_size(struct scion_path_segment_list *pathseglist)
