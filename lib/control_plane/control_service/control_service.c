@@ -331,7 +331,7 @@ static int dst_core_check(const struct scion_topology *topology, scion_ia src, s
 	return ret;
 }
 
-int scion_fetch_segments(const struct scion_network *net, scion_ia src, scion_ia dst,
+static int fetch_segments(const struct scion_network *net, scion_ia src, scion_ia dst,
 	struct scion_path_segment_list *ups, struct scion_path_segment_list *cores, struct scion_path_segment_list *downs)
 {
 	assert(net);
@@ -404,7 +404,7 @@ static int find_verified_chain(const struct scion_network *net, const Proto__Con
 	return SCION_ERR_CERT_CHAIN_UNVERIFIED;
 }
 
-int scion_fetch_chain(const struct scion_network *net, scion_ia ia, const uint8_t *subject_key_id,
+static int fetch_chain(const struct scion_network *net, scion_ia ia, const uint8_t *subject_key_id,
 	size_t subject_key_id_len, time_t now, struct scion_cert_chain *chain)
 {
 	assert(net);
@@ -463,7 +463,7 @@ free_request:
 	return ret;
 }
 
-int scion_fetch_trc(
+static int fetch_trc(
 	const struct scion_network *net, scion_isd isd, uint64_t base, uint64_t serial, struct scion_trc *trc)
 {
 	assert(net);
@@ -518,3 +518,9 @@ free_request:
 
 	return ret;
 }
+
+const struct scion_control_plane scion_control_service = {
+	.fetch_segments = fetch_segments,
+	.fetch_chain = fetch_chain,
+	.fetch_trc = fetch_trc,
+};

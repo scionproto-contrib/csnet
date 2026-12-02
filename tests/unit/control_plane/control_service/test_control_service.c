@@ -241,6 +241,7 @@ static void set_control_service(struct scion_topology *topology, const struct so
 	memset(topology, 0, sizeof(*topology));
 	memcpy(&topology->cs_addr, addr, sizeof(*addr));
 	topology->cs_addr_len = sizeof(*addr);
+	topology->control_plane = &scion_control_service;
 }
 
 // Starts a control service in a child process that answers one connection with the reply (if any) and closes it.

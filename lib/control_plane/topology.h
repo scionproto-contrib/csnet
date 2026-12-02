@@ -24,6 +24,9 @@
 
 #define SCION_INTERFACE_ANY ((scion_ifid)0)
 
+// An API of the control plane, see control_plane/control_plane.h
+struct scion_control_plane;
+
 struct scion_topology {
 	scion_ia ia;
 	bool local_core;
@@ -31,6 +34,7 @@ struct scion_topology {
 	socklen_t cs_addr_len;
 	enum scion_addr_family local_addr_family;
 	struct scion_list *border_routers;
+	const struct scion_control_plane *control_plane; // the API of the control plane of the local AS
 };
 
 struct scion_border_router {
