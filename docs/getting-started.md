@@ -40,6 +40,17 @@ should be replaced with the AS number of the AS you want your application to be 
 local test network you have to
 provide your own `topology.json`.
 
+If the local AS offers the [SCION endhost API](https://docs.scion.org/en/latest/dev/design/endhost-api.html), create
+the topology with its URL instead, which tells the library the routers of the AS:
+
+```C
+struct scion_topology *topology;
+int ret = scion_topology_from_endhost_api(&topology, "http://192.0.2.1:8080", 0);
+```
+
+The last argument is the local AS, or 0 if the endhost API serves only one AS. The URL can also be `unix:<path>` for a
+Unix socket, see `examples/endhost_api.c`.
+
 Check the return code (`ret`) to ensure the topology was created successfully. A non-zero value indicates an error —
 refer to the API documentation for error code explanations.
 
