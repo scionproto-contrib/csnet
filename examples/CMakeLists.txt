@@ -4,6 +4,9 @@ target_link_libraries(bootstrapper_example PRIVATE scion)
 add_executable(paths_example paths.c)
 target_link_libraries(paths_example PRIVATE scion)
 
+add_executable(endhost_api_example endhost_api.c)
+target_link_libraries(endhost_api_example PRIVATE scion)
+
 add_executable(choose_path_example choose_path.c)
 target_link_libraries(choose_path_example PRIVATE scion)
 
