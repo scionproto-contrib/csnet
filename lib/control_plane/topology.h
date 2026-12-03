@@ -18,6 +18,7 @@
 #include <sys/socket.h>
 
 #include "common/isd_as.h"
+#include "control_plane/endhost/connectrpc.h"
 #include "data_plane/path.h"
 #include "scion/scion.h"
 #include "scion/scion_topology.h"
@@ -33,6 +34,7 @@ struct scion_topology {
 	bool local_core;
 	struct sockaddr_storage cs_addr;
 	socklen_t cs_addr_len;
+	struct scion_connectrpc_server endhost_api; // the server of the endhost API, if it is the API of the control plane
 	enum scion_addr_family local_addr_family;
 	struct scion_list *border_routers;
 	const struct scion_control_plane *control_plane; // the API of the control plane of the local AS

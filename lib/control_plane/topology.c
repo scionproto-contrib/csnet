@@ -15,6 +15,7 @@
 #include <assert.h>
 #include <stdlib.h>
 
+#include "control_plane/control_plane.h"
 #include "control_plane/topology.h"
 #include "data_plane/path.h"
 
@@ -22,6 +23,9 @@ void scion_topology_free(struct scion_topology *topo)
 {
 	if (topo == NULL) {
 		return;
+	}
+	if (topo->control_plane != NULL && topo->control_plane->free_topology != NULL) {
+		topo->control_plane->free_topology(topo);
 	}
 	if (topo->border_routers != NULL) {
 		scion_list_free(topo->border_routers);

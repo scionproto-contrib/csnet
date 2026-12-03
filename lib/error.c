@@ -100,13 +100,13 @@ const char *scion_strerror(int err)
 	case SCION_ERR_CONTROL_MSG_NOT_IMPLEMENTED:
 		return "control message not implemented";
 	case SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL:
-		return "could not connect to the control service";
+		return "could not connect to the control plane";
 	case SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL:
-		return "request to the control service failed";
+		return "request to the control plane failed";
 	case SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID:
-		return "invalid response of the control service";
+		return "invalid response of the control plane";
 	case SCION_ERR_CONTROL_SERVICE_ERROR:
-		return "control service error";
+		return "control plane error";
 	case SCION_ERR_TLS_SETUP_FAIL:
 		return "TLS setup failed";
 	case SCION_ERR_QUIC_HANDSHAKE_FAIL:

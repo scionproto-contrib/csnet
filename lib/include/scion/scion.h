@@ -222,19 +222,19 @@ enum scion_error {
 	 */
 	SCION_ERR_CONTROL_MSG_NOT_IMPLEMENTED = -39,
 	/**
-	 * The connection to the control service could not be established.
+	 * The connection to the control plane (the control service or the endhost API) could not be established.
 	 */
 	SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL = -40,
 	/**
-	 * The request to the control service failed, or the control service did not answer it.
+	 * The request to the control plane failed, or the control plane did not answer it.
 	 */
 	SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL = -41,
 	/**
-	 * The response of the control service could not be decoded.
+	 * The response of the control plane could not be decoded.
 	 */
 	SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID = -42,
 	/**
-	 * The control service answered the request with an error.
+	 * The control plane answered the request with an error.
 	 */
 	SCION_ERR_CONTROL_SERVICE_ERROR = -43,
 	/**
@@ -398,7 +398,7 @@ void scion_network_free(struct scion_network *net);
  * file is not a valid TRC, or another negative error code on failure.
  *
  * @note The signatures of the TRCs are not verified, so the directory must come from a trusted source. TRCs that are
- * not valid yet are ignored. The network fetches the updates of the TRCs from the control service as it needs them,
+ * not valid yet are ignored. The network fetches the updates of the TRCs from the control plane as it needs them,
  * and verifies them against the TRCs that it has.
  */
 int scion_network_load_trcs(struct scion_network *net, const char *dir);

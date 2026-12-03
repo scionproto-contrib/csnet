@@ -87,6 +87,20 @@ The installation will produce the static libraries `lib/libscion.a`, `lib/libngh
 `bin/traceroute` in your installation directory. When using the library make sure to link against all the static
 libraries produced by the installation.
 
+### The API of the Control Plane
+
+The function that creates the topology of the local AS chooses the API of the control plane that the library uses:
+
+- `scion_topology_from_file()` uses the control service of the AS, with a topology file of the AS that
+  `scion_bootstrap()` can fetch.
+- `scion_topology_from_endhost_api()` uses the
+  [SCION endhost API](https://docs.scion.org/en/latest/dev/design/endhost-api.html), which tells the library the
+  routers of the AS, with its URL, `http://<host>[:<port>][/<prefix>]` or `unix:<path>`. The library does not use TLS,
+  so the endhost API must be reached over a trusted network or a Unix socket.
+
+Only these functions refer to the code of their API, so a statically linked application contains only the APIs that it
+uses, and an application with only the endhost API does not contain nghttp2, zlib and curl.
+
 ## Local SCION Network Setup
 
 Requirements:

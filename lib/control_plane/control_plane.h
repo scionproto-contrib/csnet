@@ -38,10 +38,13 @@ struct scion_control_plane {
 		size_t subject_key_id_len, time_t now, struct scion_cert_chain *chain); // see scion_fetch_chain()
 	int (*fetch_trc)(const struct scion_network *net, scion_isd isd, uint64_t base, uint64_t serial,
 		struct scion_trc *trc); // see scion_fetch_trc()
+	void (*free_topology)(struct scion_topology *topology); // frees what the API keeps in a topology, NULL if nothing
 };
 
 // The control service, see control_service/control_service.c
 extern const struct scion_control_plane scion_control_service;
+// The endhost API, see endhost/endhost_api.c
+extern const struct scion_control_plane scion_endhost_api;
 
 /*
  * Fetches the up, core and down path segments that the paths from a source AS to another destination AS are built

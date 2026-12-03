@@ -74,6 +74,9 @@ scion_generate_proto(scion_proto
         proto/control_plane/experimental/v1/seg_detached_extensions.proto
         proto/control_plane/v1/seg_extensions.proto
         proto/control_plane/v1/seg.proto
+        proto/endhost/v1/path.proto
+        proto/endhost/v1/trust.proto
+        proto/endhost/v1/underlay.proto
         DEPENDS protobuf protobuf-c
 )
 
@@ -89,6 +92,9 @@ add_library(scion STATIC
         control_plane/control_service/control_service.c
         control_plane/control_service/http2_rpc.c
         control_plane/control_service/topology_file.c
+        control_plane/endhost/connectrpc.c
+        control_plane/endhost/endhost_api.c
+        control_plane/endhost/topology_api.c
         control_plane/graph.c
         control_plane/segment.c
         control_plane/topology.c

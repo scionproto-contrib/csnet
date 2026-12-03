@@ -19,6 +19,10 @@ add_executable(unit_tests
         common/test_isd_as.c
         control_plane/control_service/test_control_service.c
         control_plane/control_service/test_topology_file.c
+        control_plane/endhost/mock_server.c
+        control_plane/endhost/test_connectrpc.c
+        control_plane/endhost/test_endhost_api.c
+        control_plane/endhost/test_topology_api.c
         control_plane/test_cert_chain.c
         control_plane/test_graph.c
         control_plane/test_network_trcs.c
@@ -52,8 +56,9 @@ target_compile_definitions(unit_tests PRIVATE
 target_link_libraries(unit_tests PRIVATE scion ${DEPENDENCY_INSTALL_DIR}/lib/libcmocka.a)
 
 # Give tests access to internal headers and to the headers of cmocka and of mbedTLS
+# The endhost tests build the messages of their mock server with the generated protobuf code of the library
 target_include_directories(unit_tests PRIVATE ${PROJECT_SOURCE_DIR}/lib ${DEPENDENCY_INSTALL_DIR}/include
-        ${CMAKE_BINARY_DIR}/lib/dependencies/include)
+        ${CMAKE_BINARY_DIR}/lib/dependencies/include ${CMAKE_BINARY_DIR}/lib/generated)
 
 add_test(NAME unit_tests COMMAND unit_tests)
 set_tests_properties(unit_tests PROPERTIES LABELS "unit")
