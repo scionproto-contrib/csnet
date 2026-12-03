@@ -19,6 +19,9 @@
 #include "common/test_isd_as.h"
 #include "control_plane/control_service/test_control_service.h"
 #include "control_plane/control_service/test_topology_file.h"
+#include "control_plane/endhost/test_connectrpc.h"
+#include "control_plane/endhost/test_endhost_api.h"
+#include "control_plane/endhost/test_topology_api.h"
 #include "control_plane/test_cert_chain.h"
 #include "control_plane/test_graph.h"
 #include "control_plane/test_network_trcs.h"
@@ -58,6 +61,9 @@ int main(void)
 	failed += run_segment_tests();
 	failed += run_control_service_tests();
 	failed += run_topology_file_tests();
+	failed += run_connectrpc_tests();
+	failed += run_topology_api_tests();
+	failed += run_endhost_api_tests();
 	failed += run_trc_tests();
 	failed += run_list_tests();
 	failed += run_addr_tests();

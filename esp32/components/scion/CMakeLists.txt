@@ -22,6 +22,9 @@ set(SOURCES
         ${LIB}/control_plane/control_service/control_service.c
         ${LIB}/control_plane/control_service/http2_rpc.c
         ${LIB}/control_plane/control_service/topology_file.c
+        ${LIB}/control_plane/endhost/connectrpc.c
+        ${LIB}/control_plane/endhost/endhost_api.c
+        ${LIB}/control_plane/endhost/topology_api.c
         ${LIB}/control_plane/segment.c
         ${LIB}/control_plane/pki/cert.c
         ${LIB}/control_plane/pki/cert_chain.c
@@ -81,6 +84,9 @@ scion_generate_proto(scion_proto
         proto/control_plane/experimental/v1/seg_detached_extensions.proto
         proto/control_plane/v1/seg_extensions.proto
         proto/control_plane/v1/seg.proto
+        proto/endhost/v1/path.proto
+        proto/endhost/v1/trust.proto
+        proto/endhost/v1/underlay.proto
         DEPENDS protobuf protobuf-c
 )
 

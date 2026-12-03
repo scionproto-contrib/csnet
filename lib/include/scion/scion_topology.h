@@ -31,7 +31,9 @@ extern "C" {
  *
  * @brief A topology context in SCION.
  *
- * Contains information about how to reach the SCION infrastructure.
+ * Contains information about how to reach the SCION infrastructure. The function that creates a topology chooses the
+ * API of the control plane of the local AS that the networks of the topology use: the control service with a topology
+ * file, or the endhost API.
  */
 struct scion_topology;
 
@@ -42,6 +44,22 @@ struct scion_topology;
  * @return 0 on success, a negative error code on failure.
  */
 int scion_topology_from_file(struct scion_topology **topology, const char *path);
+
+/**
+ * Initializes a topology with the endhost API of the local AS, which tells the topology the routers of the AS.
+ * @param[out] topology The resulting topology.
+ * @param[in] url The URL of the endhost API, "http://<host>[:<port>][/<prefix>]" or "unix:<path>" for a Unix socket.
+ * The host is an IPv4 address, an IPv6 address in brackets, or a name.
+ * @param[in] ia The local AS, or 0 if the endhost API serves only one AS.
+ * @return 0 on success, SCION_ERR_NOT_SUPPORTED for an https URL, SCION_ERR_ADDR_INVALID for another invalid URL,
+ * SCION_ERR_TOPOLOGY_INVALID if the endhost API does not serve the AS, or serves several ASes and ia is 0, or another
+ * negative error code on failure.
+ *
+ * @note The library does not use TLS, so the endhost API must be reached over a trusted network or a Unix socket.
+ *
+ * @see [SCION Endhost API](https://docs.scion.org/en/latest/dev/design/endhost-api.html)
+ */
+int scion_topology_from_endhost_api(struct scion_topology **topology, const char *url, scion_ia ia);
 
 /**
  * Gets the IA from the topology.
