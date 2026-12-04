@@ -45,6 +45,16 @@
 // #define NUM_RECORDS 2000
 // static heap_trace_record_t trace_record[NUM_RECORDS];
 
+// The example creates its topology with the endhost API if the csnet example menu enables it, or else from the topology
+// file. Both calls are compiled, and the compiler drops the other one, so the firmware contains only one API.
+#ifdef CONFIG_CSNET_ENDHOST_API
+#define USE_ENDHOST_API true
+#define ENDHOST_API_URL CONFIG_CSNET_ENDHOST_API_URL
+#else
+#define USE_ENDHOST_API false
+#define ENDHOST_API_URL ""
+#endif
+
 #define BLINK_GPIO 48
 static led_strip_handle_t led_strip;
 
@@ -111,7 +121,11 @@ static void example_task(void *args)
 	ESP_ERROR_CHECK(esp_netif_get_ip_info(netif, &ip_info));
 
 	struct scion_topology *topology;
-	ret = scion_topology_from_file(&topology, "/spiffs/topology.json");
+	if (USE_ENDHOST_API) {
+		ret = scion_topology_from_endhost_api(&topology, ENDHOST_API_URL, 0);
+	} else {
+		ret = scion_topology_from_file(&topology, "/spiffs/topology.json");
+	}
 	if (ret != 0) {
 		printf("ERROR: Topology init failed with error code: %d\n", ret);
 		goto exit;
