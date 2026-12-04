@@ -603,7 +603,7 @@ static void record_scmp_error(const struct scion_scmp_error *scmp_error, void *c
 	record->packet_length = scmp_error->packet_length;
 }
 
-// The automated version of the scmp_error and scmp_error_generator examples.
+// The automated version of the scmp_error example.
 static void test_socket_scmp_error_calls_the_callback(void **state)
 {
 	struct socket_fixture *fixture = *state;
