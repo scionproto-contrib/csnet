@@ -17,6 +17,7 @@ add_executable(unit_tests
         common/test_hop_field.c
         common/test_info_field.c
         common/test_isd_as.c
+        control_plane/control_service/mock_control_service.c
         control_plane/control_service/test_control_service.c
         control_plane/control_service/test_topology_file.c
         control_plane/endhost/mock_server.c
