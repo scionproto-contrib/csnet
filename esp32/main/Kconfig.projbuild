@@ -1,0 +1,14 @@
+menu "csnet example"
+    config CSNET_ENDHOST_API
+        bool "Use the endhost API"
+        help
+            The example creates its topology with the endhost API of the local AS, instead of the topology file of the
+            SPIFFS partition. The firmware then does not contain the control service.
+
+    config CSNET_ENDHOST_API_URL
+        string "URL of the endhost API"
+        depends on CSNET_ENDHOST_API
+        default "http://192.168.1.1:8080"
+        help
+            The URL of the endhost API of the local AS, http://<host>[:<port>][/<prefix>].
+endmenu

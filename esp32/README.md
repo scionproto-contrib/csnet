@@ -32,6 +32,12 @@ To connect the ESP32 to the SCION network running locally on your machine, follo
    the [ESP-IDF toolchain](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/get-started/linux-macos-setup.html)
    is installed.
 
+## The API of the Control Plane
+
+The example uses the control service with the topology file of the SPIFFS partition. To use the endhost API instead,
+enable it in `idf.py menuconfig` under csnet example and set its URL. The firmware then contains only the endhost API.
+The QUIC example reads the topology file.
+
 ## Running the Example
 
 To run the example program located in `./main/main.c`:
