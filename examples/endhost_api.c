@@ -24,8 +24,18 @@ int main(int argc, char *argv[])
 {
 	int ret;
 
+	// An https endhost API is verified with the CA certificates of the system, or of the PEM file of --ca
+	const char *ca_file = NULL;
+	if (argc > 2 && strcmp(argv[1], "--ca") == 0) {
+		ca_file = argv[2];
+		argv[2] = argv[0];
+		argv += 2;
+		argc -= 2;
+	}
+
 	if (argc < 3) {
-		printf("Usage: %s <URL of the endhost API> <destination ISD-AS> [<TRC directory>]\n", argv[0]);
+		printf("Usage: %s [--ca <CA file>] <URL of the endhost API> <destination ISD-AS> [<TRC directory>]\n", argv[0]);
+		printf("The URL is https://<host>[:<port>] or http://<host>[:<port>].\n");
 		return EXIT_FAILURE;
 	}
 
@@ -38,7 +48,7 @@ int main(int argc, char *argv[])
 
 	// The endhost API tells the topology the routers of the local AS, and the network fetches the paths from it
 	struct scion_topology *topology;
-	ret = scion_topology_from_endhost_api(&topology, argv[1], 0);
+	ret = scion_topology_from_endhost_api_with_ca(&topology, argv[1], 0, ca_file);
 	if (ret != 0) {
 		printf("ERROR: Topology init failed with error code: %d\n", ret);
 		return EXIT_FAILURE;

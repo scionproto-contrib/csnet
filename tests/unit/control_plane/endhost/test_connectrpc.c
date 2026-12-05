@@ -33,7 +33,7 @@
 static void test_server_init_ipv4_with_prefix(void **)
 {
 	struct scion_connectrpc_server server;
-	assert_int_equal(scion_connectrpc_server_init(&server, "http://10.0.0.1:8080/endhost/"), 0);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://10.0.0.1:8080/endhost/", NULL), 0);
 
 	assert_int_equal(server.n_addrs, 1);
 	const struct sockaddr_in *addr = (const struct sockaddr_in *)&server.addrs[0].addr;
@@ -49,7 +49,7 @@ static void test_server_init_ipv4_with_prefix(void **)
 static void test_server_init_ipv6_default_port(void **)
 {
 	struct scion_connectrpc_server server;
-	assert_int_equal(scion_connectrpc_server_init(&server, "http://[::1]"), 0);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://[::1]", NULL), 0);
 
 	assert_int_equal(server.n_addrs, 1);
 	const struct sockaddr_in6 *addr = (const struct sockaddr_in6 *)&server.addrs[0].addr;
@@ -61,28 +61,15 @@ static void test_server_init_ipv6_default_port(void **)
 	scion_connectrpc_server_free_members(&server);
 }
 
-static void test_server_init_unix_socket(void **)
-{
-	struct scion_connectrpc_server server;
-	assert_int_equal(scion_connectrpc_server_init(&server, "unix:/run/scion/endhost.sock"), 0);
-
-	assert_int_equal(server.n_addrs, 1);
-	const struct sockaddr_un *addr = (const struct sockaddr_un *)&server.addrs[0].addr;
-	assert_int_equal(addr->sun_family, AF_UNIX);
-	assert_string_equal(addr->sun_path, "/run/scion/endhost.sock");
-
-	scion_connectrpc_server_free_members(&server);
-}
-
 static void test_server_init_invalid_urls(void **)
 {
 	struct scion_connectrpc_server server;
-	assert_int_equal(scion_connectrpc_server_init(&server, "https://10.0.0.1"), SCION_ERR_NOT_SUPPORTED);
-	assert_int_equal(scion_connectrpc_server_init(&server, "ftp://10.0.0.1"), SCION_ERR_ADDR_INVALID);
-	assert_int_equal(scion_connectrpc_server_init(&server, "http://10.0.0.1:65536"), SCION_ERR_ADDR_INVALID);
-	assert_int_equal(scion_connectrpc_server_init(&server, "http://[::1"), SCION_ERR_ADDR_INVALID);
-	assert_int_equal(scion_connectrpc_server_init(&server, "http://"), SCION_ERR_ADDR_INVALID);
-	assert_int_equal(scion_connectrpc_server_init(&server, "unix:"), SCION_ERR_ADDR_INVALID);
+	assert_int_equal(scion_connectrpc_server_init(&server, "ftp://10.0.0.1", NULL), SCION_ERR_ADDR_INVALID);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://10.0.0.1:65536", NULL), SCION_ERR_ADDR_INVALID);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://[::1", NULL), SCION_ERR_ADDR_INVALID);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://", NULL), SCION_ERR_ADDR_INVALID);
+	assert_int_equal(
+		scion_connectrpc_server_init(&server, "unix:/run/scion/endhost.sock", NULL), SCION_ERR_ADDR_INVALID);
 }
 
 // A URL without a query, a fragment, user information, spaces or control characters, which the request would contain
@@ -105,7 +92,7 @@ static void test_server_init_invalid_characters(void **)
 	};
 	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
 		struct scion_connectrpc_server server;
-		int ret = scion_connectrpc_server_init(&server, invalid[i]);
+		int ret = scion_connectrpc_server_init(&server, invalid[i], NULL);
 		if (ret != SCION_ERR_ADDR_INVALID) {
 			fail_msg("%s: %d", invalid[i], ret);
 		}
@@ -117,8 +104,8 @@ static void test_server_init_unknown_name(void **)
 {
 	struct scion_connectrpc_server server;
 	// The top-level domain invalid has no names, see RFC 2606
-	assert_int_equal(
-		scion_connectrpc_server_init(&server, "http://csnet.invalid:8080"), SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://csnet.invalid:8080", NULL),
+		SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
 
 	struct scion_topology *topology;
 	assert_int_equal(
@@ -188,9 +175,9 @@ static void test_parse_invalid_router_addresses(void **)
 	assert_int_equal(ntohs(((struct sockaddr_in *)&addr)->sin_port), 80);
 
 	struct scion_connectrpc_server server;
-	assert_int_equal(scion_connectrpc_server_init(&server, "http://10.0.0.1:0"), SCION_ERR_ADDR_INVALID);
-	assert_int_equal(scion_connectrpc_server_init(&server, "http://::1"), SCION_ERR_ADDR_INVALID);
-	assert_int_equal(scion_connectrpc_server_init(&server, "http://[10.0.0.1]:80"), SCION_ERR_ADDR_INVALID);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://10.0.0.1:0", NULL), SCION_ERR_ADDR_INVALID);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://::1", NULL), SCION_ERR_ADDR_INVALID);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://[10.0.0.1]:80", NULL), SCION_ERR_ADDR_INVALID);
 }
 
 // Calls the procedure on a mock server that answers with a response, and keeps the connection open if it should, and
@@ -212,7 +199,7 @@ static void assert_call_keep_open(
 	mock_server_start(&mock, &reply, 1, unix_socket);
 
 	struct scion_connectrpc_server server;
-	assert_int_equal(scion_connectrpc_server_init(&server, mock.url), 0);
+	assert_int_equal(scion_connectrpc_server_init(&server, mock.url, NULL), 0);
 	uint8_t *message = NULL;
 	size_t message_len = 0;
 	int ret = scion_connectrpc_call(&server, PROCEDURE, request, sizeof(request), &message, &message_len);
@@ -246,11 +233,6 @@ static void test_call_chunked(void **)
 static void test_call_until_closed(void **)
 {
 	assert_call("HTTP/1.1 200 OK\r\nContent-Type: application/proto\r\n\r\nhello", false, 0, "hello");
-}
-
-static void test_call_unix_socket(void **)
-{
-	assert_call("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", true, 0, "hello");
 }
 
 static void test_call_error_status(void **)
@@ -314,7 +296,7 @@ static void test_call_second_address(void **)
 
 	// The URL of the mock server has one address, which comes second, after an address where nothing listens
 	struct scion_connectrpc_server server;
-	assert_int_equal(scion_connectrpc_server_init(&server, mock.url), 0);
+	assert_int_equal(scion_connectrpc_server_init(&server, mock.url, NULL), 0);
 	assert_int_equal(server.n_addrs, 1);
 	struct scion_connectrpc_address *addrs = calloc(2, sizeof(*addrs));
 	assert_non_null(addrs);
@@ -345,7 +327,7 @@ static void test_call_not_reachable(void **)
 	char url[64];
 	(void)snprintf(url, sizeof(url), "http://127.0.0.1:%u", ntohs(addr.sin_port));
 	struct scion_connectrpc_server server;
-	assert_int_equal(scion_connectrpc_server_init(&server, url), 0);
+	assert_int_equal(scion_connectrpc_server_init(&server, url, NULL), 0);
 	uint8_t *message;
 	size_t message_len;
 	assert_int_equal(scion_connectrpc_call(&server, PROCEDURE, NULL, 0, &message, &message_len),
@@ -358,7 +340,6 @@ int run_connectrpc_tests(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_server_init_ipv4_with_prefix),
 		cmocka_unit_test(test_server_init_ipv6_default_port),
-		cmocka_unit_test(test_server_init_unix_socket),
 		cmocka_unit_test(test_server_init_invalid_urls),
 		cmocka_unit_test(test_server_init_invalid_characters),
 		cmocka_unit_test(test_server_init_unknown_name),
@@ -367,7 +348,6 @@ int run_connectrpc_tests(void)
 		cmocka_unit_test(test_call_content_length),
 		cmocka_unit_test(test_call_chunked),
 		cmocka_unit_test(test_call_until_closed),
-		cmocka_unit_test(test_call_unix_socket),
 		cmocka_unit_test(test_call_error_status),
 		cmocka_unit_test(test_call_invalid_responses),
 		cmocka_unit_test(test_call_connection_kept_open),

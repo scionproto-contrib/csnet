@@ -23,25 +23,34 @@
  * A server of unary ConnectRPC calls over HTTP/1.1, see https://connectrpc.com/docs/protocol.
  */
 struct scion_connectrpc_address {
-	struct sockaddr_storage addr; // TCP address, or the address of a Unix socket
+	struct sockaddr_storage addr; // TCP address
 	socklen_t addr_len;
 };
+
+// The TLS configuration of an https server, with its trust anchors, which the calls share and do not change
+struct scion_connectrpc_tls;
 
 struct scion_connectrpc_server {
 	struct scion_connectrpc_address *addrs; // the addresses of the host, which a call tries in order
 	size_t n_addrs;
 	char *host; // value of the Host header
 	char *path_prefix; // prepended to the path of each procedure, without a trailing slash
+	struct scion_connectrpc_tls *tls; // the TLS configuration of an https URL, or NULL
+	char *tls_name; // the name or IP address that the certificate of an https server is verified for, or NULL
 };
 
 /*
- * Sets up a server from a URL of the form "http://<host>[:<port>][/<prefix>]" or "unix:<path>". The host is an IPv4
- * address, an IPv6 address in brackets, or a name, which is looked up once for all its addresses, and the URL has no
- * user information, query or fragment, and no spaces or control characters. Returns SCION_ERR_NOT_SUPPORTED for an
- * https URL, SCION_ERR_ADDR_INVALID for another invalid URL, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has
- * no address or cannot be looked up.
+ * Sets up a server from a URL of the form "http://<host>[:<port>]" or "https://<host>[:<port>]", with an optional path
+ * that prefixes the procedures.
+ * The host is an IPv4 address, an IPv6 address in brackets, or a name, which is looked up once for all
+ * its addresses, and the URL has no user information, query or fragment, and no spaces or control characters. The calls
+ * to an https server use TLS 1.2 or 1.3, and verify the certificate of the server for its host with the CA
+ * certificates of a PEM file, or with the CA certificates of the system if the file is NULL, see
+ * scion_topology_from_endhost_api_with_ca(). The file is not used for other URLs. Returns SCION_ERR_ADDR_INVALID for
+ * an invalid URL, SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no address or cannot be looked up,
+ * SCION_ERR_FILE_NOT_FOUND if the CA certificates cannot be read, and SCION_ERR_TLS_SETUP_FAIL if they are invalid.
  */
-int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const char *url);
+int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const char *url, const char *ca_file);
 
 /*
  * Frees the members of a server.
@@ -60,7 +69,8 @@ int scion_connectrpc_parse_address(const char *str, size_t len, bool allow_names
 /*
  * Calls a procedure, for example "/scion.endhost.v1.UnderlayService/ListUnderlays", with a request message, at the
  * first address of the server that accepts the connection. On success, returns the message of the response, which the
- * caller frees.
+ * caller frees. Fails with SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if no address accepts the connection, or if the TLS
+ * handshake with an https server fails, for example as its certificate cannot be verified.
  */
 int scion_connectrpc_call(const struct scion_connectrpc_server *server, const char *procedure, const uint8_t *request,
 	size_t request_len, uint8_t **response, size_t *response_len);

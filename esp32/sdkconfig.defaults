@@ -7,3 +7,5 @@ CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 # scion_quic: picotls uses ChaCha20 for QUIC header protection and the ChaCha20-Poly1305 cipher suite
 CONFIG_MBEDTLS_CHACHA20_C=y
 CONFIG_MBEDTLS_CHACHAPOLY_C=y
+# The endhost API verifies an https server with the root certificates of ESP-IDF
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y

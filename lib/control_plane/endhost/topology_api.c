@@ -154,13 +154,14 @@ static int fetch_topology(const struct scion_connectrpc_server *server, scion_ia
 	return ret;
 }
 
-int scion_topology_from_endhost_api(struct scion_topology **topology, const char *url, scion_ia ia)
+int scion_topology_from_endhost_api_with_ca(
+	struct scion_topology **topology, const char *url, scion_ia ia, const char *ca_file)
 {
 	assert(topology);
 	assert(url);
 
 	struct scion_connectrpc_server server;
-	int ret = scion_connectrpc_server_init(&server, url);
+	int ret = scion_connectrpc_server_init(&server, url, ca_file);
 	if (ret != 0) {
 		return ret;
 	}
@@ -176,4 +177,9 @@ int scion_topology_from_endhost_api(struct scion_topology **topology, const char
 
 	*topology = new_topology;
 	return 0;
+}
+
+int scion_topology_from_endhost_api(struct scion_topology **topology, const char *url, scion_ia ia)
+{
+	return scion_topology_from_endhost_api_with_ca(topology, url, ia, NULL);
 }
