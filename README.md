@@ -95,11 +95,15 @@ The function that creates the topology of the local AS chooses the API of the co
   `scion_bootstrap()` can fetch.
 - `scion_topology_from_endhost_api()` uses the
   [SCION endhost API](https://docs.scion.org/en/latest/dev/design/endhost-api.html), which tells the library the
-  routers of the AS, with its URL, `http://<host>[:<port>][/<prefix>]` or `unix:<path>`. The library does not use TLS,
-  so the endhost API must be reached over a trusted network or a Unix socket.
+  routers of the AS, with its URL, `https://<host>[:<port>]` or `http://<host>[:<port>]`. Over
+  https, the library verifies the certificate of the endhost API with the CA certificates of the system
+  (`SSL_CERT_FILE`, or the CA bundle of the system; the certificate bundle of ESP-IDF on the ESP32), or with those of a
+  PEM file with `scion_topology_from_endhost_api_with_ca()`. Plain http does not authenticate the endhost API, which
+  must then be reached over a trusted network, such as the loopback interface of the host.
 
 Only these functions refer to the code of their API, so a statically linked application contains only the APIs that it
-uses, and an application with only the endhost API does not contain nghttp2, zlib and curl.
+uses: an application with only the endhost API does not contain nghttp2, zlib and curl, and one with only the topology
+file does not contain the endhost API and its TLS.
 
 ## Local SCION Network Setup
 
