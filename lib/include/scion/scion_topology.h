@@ -48,19 +48,44 @@ int scion_topology_from_file(struct scion_topology **topology, const char *path)
 /**
  * Initializes a topology with the endhost API of the local AS, which tells the topology the routers of the AS.
  * @param[out] topology The resulting topology.
- * @param[in] url The URL of the endhost API, "http://<host>[:<port>][/<prefix>]" or "unix:<path>" for a Unix socket.
- * The host is an IPv4 address, an IPv6 address in brackets, or a name.
+ * @param[in] url The URL of the endhost API, "https://<host>[:<port>]" (port 443 by default)
+ * or "http://<host>[:<port>]" (port 80 by default). The host is an IPv4 address, an IPv6 address in
+ * brackets, or a name. A path after the port, for an endhost API behind a proxy, prefixes the calls.
  * @param[in] ia The local AS, or 0 if the endhost API serves only one AS.
- * @return 0 on success, SCION_ERR_NOT_SUPPORTED for an https URL, SCION_ERR_ADDR_INVALID for another invalid URL,
- * SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name of the host has no address, cannot be looked up (for example
- * without a DNS server), or the endhost API cannot be reached, SCION_ERR_TOPOLOGY_INVALID if the endhost API does not
- * serve the AS, or serves several ASes and ia is 0, or another negative error code on failure.
+ * @return 0 on success, SCION_ERR_ADDR_INVALID for an invalid URL, SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name
+ * of the host has no address, cannot be looked up (for example without a DNS server), or the endhost API cannot be
+ * reached, or if the TLS handshake with an https endhost API fails, for example as its certificate cannot be verified,
+ * SCION_ERR_FILE_NOT_FOUND if the CA certificates of the system cannot be read, SCION_ERR_TOPOLOGY_INVALID if the
+ * endhost API does not serve the AS, or serves several ASes and ia is 0, or another negative error code on failure.
  *
- * @note The library does not use TLS, so the endhost API must be reached over a trusted network or a Unix socket.
+ * @note With an https URL, the library uses TLS 1.2 or 1.3, and verifies that the certificate of the endhost API is
+ * valid for the host of the URL, its name or IP address, with the CA certificates of the system: on Linux and macOS,
+ * the PEM file of the environment variable SSL_CERT_FILE if it is set, or else the first bundle of the system that
+ * exists, such as /etc/ssl/certs/ca-certificates.crt, /etc/pki/tls/certs/ca-bundle.crt or /etc/ssl/cert.pem; on the
+ * ESP32, the certificate bundle of ESP-IDF (CONFIG_MBEDTLS_CERTIFICATE_BUNDLE). See
+ * scion_topology_from_endhost_api_with_ca() for other CA certificates.
+ * @note An http URL does not authenticate the endhost API, which must then be reached over a trusted network, such as
+ * the loopback interface of the host.
  *
  * @see [SCION Endhost API](https://docs.scion.org/en/latest/dev/design/endhost-api.html)
  */
 int scion_topology_from_endhost_api(struct scion_topology **topology, const char *url, scion_ia ia);
+
+/**
+ * Initializes a topology with the endhost API of the local AS, like scion_topology_from_endhost_api(), but verifies
+ * the certificate of an https endhost API with the CA certificates of a PEM file instead of those of the system, for
+ * example with the CA of a private PKI.
+ * @param[out] topology The resulting topology.
+ * @param[in] url The URL of the endhost API, see scion_topology_from_endhost_api().
+ * @param[in] ia The local AS, or 0 if the endhost API serves only one AS.
+ * @param[in] ca_file The path of a PEM file with one or more CA certificates, the only trust anchors of the TLS
+ * connections to the endhost API, or NULL for the CA certificates of the system. It is read once, and is not used for
+ * an http URL.
+ * @return The errors of scion_topology_from_endhost_api(), and SCION_ERR_FILE_NOT_FOUND if the file of an https URL
+ * cannot be read, or SCION_ERR_TLS_SETUP_FAIL if it has no valid certificate.
+ */
+int scion_topology_from_endhost_api_with_ca(
+	struct scion_topology **topology, const char *url, scion_ia ia, const char *ca_file);
 
 /**
  * Gets the IA from the topology.

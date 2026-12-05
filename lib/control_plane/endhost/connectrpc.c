@@ -15,6 +15,7 @@
 #include <arpa/inet.h>
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
 #include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,20 +23,27 @@
 #include <strings.h>
 #include <sys/time.h>
 #include <unistd.h>
-// lwIP, the TCP/IP stack of ESP-IDF, has no Unix sockets
-#ifndef ESP_PLATFORM
-#include <sys/un.h>
-#define HAS_UNIX_SOCKETS
+
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+#include <psa/crypto.h>
+#ifdef ESP_PLATFORM
+#include "esp_crt_bundle.h"
+#include "sdkconfig.h"
 #endif
 
 #include "control_plane/endhost/connectrpc.h"
 #include "scion/scion.h"
 
 #define HTTP_PORT 80
+#define HTTPS_PORT 443
 #define MAX_HOST_LEN 255
 #define TIMEOUT_SECONDS 10
 #define INITIAL_RESPONSE_SIZE 4096
 #define MAX_RESPONSE_SIZE (16 * 1024 * 1024)
+// The largest file of CA certificates, larger than the bundles of the systems
+#define MAX_CA_FILE_SIZE (16 * 1024 * 1024)
 
 // The header of a request: the prefix and the procedure, the host, and the length of the message
 #define REQUEST_HEADER                    \
@@ -173,11 +181,12 @@ static bool is_valid_url_part(const char *str, size_t len, bool authority)
 	return true;
 }
 
-// Looks up all the addresses of the host of an http URL
-static int lookup_server(const char *authority, size_t authority_len, struct scion_connectrpc_server *server)
+// Looks up all the addresses of the host of an http or https URL
+static int lookup_server(
+	const char *authority, size_t authority_len, uint16_t default_port, struct scion_connectrpc_server *server)
 {
 	struct addrinfo *result;
-	int ret = lookup(authority, authority_len, true, HTTP_PORT, &result);
+	int ret = lookup(authority, authority_len, true, default_port, &result);
 	if (ret != 0) {
 		return ret;
 	}
@@ -200,7 +209,165 @@ static int lookup_server(const char *authority, size_t authority_len, struct sci
 	return 0;
 }
 
-int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const char *url)
+// The TLS configuration of an https server
+struct scion_connectrpc_tls {
+	mbedtls_ssl_config conf;
+	mbedtls_x509_crt ca; // the trust anchors, empty with the certificate bundle of ESP-IDF
+};
+
+static void tls_free(struct scion_connectrpc_tls *tls)
+{
+	if (tls == NULL) {
+		return;
+	}
+	mbedtls_ssl_config_free(&tls->conf);
+	mbedtls_x509_crt_free(&tls->ca);
+	free(tls);
+}
+
+// Adds the CA certificates of a PEM file to the trust anchors. A bundle of a system may have certificates that mbedTLS
+// cannot parse, which are left out, but at least one has to be valid.
+static int load_ca_file(mbedtls_x509_crt *ca, const char *path)
+{
+	FILE *file = fopen(path, "rb");
+	if (file == NULL) {
+		return SCION_ERR_FILE_NOT_FOUND;
+	}
+	size_t len = 0;
+	size_t size = 65536;
+	unsigned char *buf = malloc(size);
+	int ret = buf == NULL ? SCION_ERR_MEM_ALLOC_FAIL : 0;
+	while (ret == 0) {
+		// mbedtls_x509_crt_parse() wants PEM data with its terminating NUL
+		if (len == size - 1) {
+			unsigned char *bigger = size >= MAX_CA_FILE_SIZE ? NULL : realloc(buf, size * 2);
+			if (bigger == NULL) {
+				ret = size >= MAX_CA_FILE_SIZE ? SCION_ERR_TLS_SETUP_FAIL : SCION_ERR_MEM_ALLOC_FAIL;
+				break;
+			}
+			buf = bigger;
+			size *= 2;
+		}
+		size_t read = fread(buf + len, 1, size - 1 - len, file);
+		len += read;
+		if (read == 0) {
+			ret = ferror(file) ? SCION_ERR_FILE_NOT_FOUND : 1;
+		}
+	}
+	(void)fclose(file);
+	if (ret == 1) {
+		buf[len] = '\0';
+		ret = mbedtls_x509_crt_parse(ca, buf, len + 1) < 0 || ca->raw.p == NULL ? SCION_ERR_TLS_SETUP_FAIL : 0;
+	}
+	free(buf);
+	return ret;
+}
+
+#ifndef ESP_PLATFORM
+// The bundles of CA certificates of the systems, see the root_*.go files of the crypto/x509 package of Go
+static const char *const system_ca_files[] = {
+	"/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Gentoo, Arch
+	"/etc/pki/tls/certs/ca-bundle.crt", // Fedora, RHEL 6
+	"/etc/ssl/ca-bundle.pem", // openSUSE
+	"/etc/pki/tls/cacert.pem", // OpenELEC
+	"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // CentOS, RHEL 7
+	"/etc/ssl/cert.pem", // Alpine, macOS, FreeBSD, OpenBSD
+	"/usr/local/etc/ssl/cert.pem", // FreeBSD
+	"/usr/local/share/certs/ca-root-nss.crt", // FreeBSD
+};
+#endif
+
+// Sets the trust anchors to the CA certificates of the system: the file of SSL_CERT_FILE if it is set, or else the
+// first bundle of the system that exists, or the certificate bundle of ESP-IDF
+static int use_system_cas(struct scion_connectrpc_tls *tls)
+{
+#ifdef ESP_PLATFORM
+#ifdef CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
+	return esp_crt_bundle_attach(&tls->conf) == ESP_OK ? 0 : SCION_ERR_TLS_SETUP_FAIL;
+#else
+	(void)tls;
+	return SCION_ERR_NOT_SUPPORTED;
+#endif
+#else
+	const char *env = getenv("SSL_CERT_FILE");
+	int ret = SCION_ERR_FILE_NOT_FOUND;
+	if (env != NULL && *env != '\0') {
+		ret = load_ca_file(&tls->ca, env);
+	} else {
+		for (size_t i = 0; i < sizeof(system_ca_files) / sizeof(system_ca_files[0]); i++) {
+			ret = load_ca_file(&tls->ca, system_ca_files[i]);
+			if (ret != SCION_ERR_FILE_NOT_FOUND) {
+				break;
+			}
+		}
+	}
+	if (ret == 0) {
+		mbedtls_ssl_conf_ca_chain(&tls->conf, &tls->ca, NULL);
+	}
+	return ret;
+#endif
+}
+
+// Sets up the TLS configuration of an https server, which verifies the certificate of the server with the CA
+// certificates of a file, or else of the system
+static int tls_new(struct scion_connectrpc_tls **tls, const char *ca_file)
+{
+	if (psa_crypto_init() != PSA_SUCCESS) {
+		return SCION_ERR_TLS_SETUP_FAIL;
+	}
+	struct scion_connectrpc_tls *new_tls = calloc(1, sizeof(*new_tls));
+	if (new_tls == NULL) {
+		return SCION_ERR_MEM_ALLOC_FAIL;
+	}
+	mbedtls_ssl_config_init(&new_tls->conf);
+	mbedtls_x509_crt_init(&new_tls->ca);
+
+	int ret = 0;
+	if (mbedtls_ssl_config_defaults(
+			&new_tls->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)
+		!= 0) {
+		ret = SCION_ERR_TLS_SETUP_FAIL;
+	} else if (ca_file != NULL) {
+		ret = load_ca_file(&new_tls->ca, ca_file);
+		if (ret == 0) {
+			mbedtls_ssl_conf_ca_chain(&new_tls->conf, &new_tls->ca, NULL);
+		}
+	} else {
+		ret = use_system_cas(new_tls);
+	}
+	if (ret != 0) {
+		tls_free(new_tls);
+		return ret;
+	}
+	// The server has to have a valid certificate for its name, with TLS 1.2 or 1.3
+	mbedtls_ssl_conf_authmode(&new_tls->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+	mbedtls_ssl_conf_min_tls_version(&new_tls->conf, MBEDTLS_SSL_VERSION_TLS1_2);
+	*tls = new_tls;
+	return 0;
+}
+
+// Sets up the TLS of an https server, whose certificate is verified for the host of the URL, an IP address without its
+// brackets or a name
+static int init_tls(
+	struct scion_connectrpc_server *server, const char *authority, size_t authority_len, const char *ca_file)
+{
+	const char *host = authority;
+	size_t host_len;
+	if (authority[0] == '[') {
+		host++;
+		host_len = (size_t)((const char *)memchr(authority, ']', authority_len) - host);
+	} else {
+		const char *colon = memchr(authority, ':', authority_len);
+		host_len = colon == NULL ? authority_len : (size_t)(colon - authority);
+	}
+	server->tls_name = strndup(host, host_len);
+	if (server->tls_name == NULL) {
+		return SCION_ERR_MEM_ALLOC_FAIL;
+	}
+	return tls_new(&server->tls, ca_file);
+}
+
+int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const char *url, const char *ca_file)
 {
 	assert(server);
 	assert(url);
@@ -208,40 +375,21 @@ int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const c
 	*server = (struct scion_connectrpc_server){ 0 };
 
 	const char *http = "http://";
-	const char *unix_scheme = "unix:";
-	if (strncmp(url, "https://", strlen("https://")) == 0) {
-		return SCION_ERR_NOT_SUPPORTED;
-	}
+	const char *https = "https://";
+	bool is_https = strncmp(url, https, strlen(https)) == 0;
 
-	if (strncmp(url, unix_scheme, strlen(unix_scheme)) == 0) {
-#ifdef HAS_UNIX_SOCKETS
-		const char *path = url + strlen(unix_scheme);
-		if (*path == '\0' || strlen(path) >= sizeof(((struct sockaddr_un *)NULL)->sun_path)) {
-			return SCION_ERR_ADDR_INVALID;
-		}
-		server->addrs = calloc(1, sizeof(*server->addrs));
-		if (server->addrs == NULL) {
-			return SCION_ERR_MEM_ALLOC_FAIL;
-		}
-		server->n_addrs = 1;
-		struct sockaddr_un *addr = (struct sockaddr_un *)&server->addrs->addr;
-		addr->sun_family = AF_UNIX;
-		(void)strcpy(addr->sun_path, path);
-		server->addrs->addr_len = sizeof(*addr);
-		server->host = strdup("localhost");
-		server->path_prefix = strdup("");
-#else
-		return SCION_ERR_NOT_SUPPORTED;
-#endif
-	} else if (strncmp(url, http, strlen(http)) == 0) {
-		const char *authority = url + strlen(http);
+	if (is_https || strncmp(url, http, strlen(http)) == 0) {
+		const char *authority = url + strlen(is_https ? https : http);
 		const char *slash = strchr(authority, '/');
 		size_t authority_len = slash == NULL ? strlen(authority) : (size_t)(slash - authority);
 		if (!is_valid_url_part(authority, authority_len, true)
 			|| (slash != NULL && !is_valid_url_part(slash, strlen(slash), false))) {
 			return SCION_ERR_ADDR_INVALID;
 		}
-		int ret = lookup_server(authority, authority_len, server);
+		int ret = lookup_server(authority, authority_len, is_https ? HTTPS_PORT : HTTP_PORT, server);
+		if (ret == 0 && is_https) {
+			ret = init_tls(server, authority, authority_len, ca_file);
+		}
 		if (ret != 0) {
 			scion_connectrpc_server_free_members(server);
 			return ret;
@@ -274,15 +422,83 @@ void scion_connectrpc_server_free_members(struct scion_connectrpc_server *server
 	free(server->addrs);
 	free(server->host);
 	free(server->path_prefix);
+	tls_free(server->tls);
+	free(server->tls_name);
 	*server = (struct scion_connectrpc_server){ 0 };
 }
 
-static int send_all(int fd, const char *buf, size_t len)
+// A connection to a server, over TLS if it has a TLS context
+struct connection {
+	int fd;
+	mbedtls_ssl_context *ssl;
+};
+
+// Sends bytes of TLS over the socket, for mbedTLS. The socket has a timeout, after which the call fails.
+static int tls_send(void *ctx, const unsigned char *buf, size_t len)
+{
+	ssize_t sent = send(*(const int *)ctx, buf, len < INT_MAX ? len : INT_MAX, SEND_FLAGS);
+	if (sent >= 0) {
+		return (int)sent;
+	}
+	return errno == EINTR ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_NET_SEND_FAILED;
+}
+
+// Receives bytes of TLS from the socket, for mbedTLS, which takes 0 as the end of the connection
+static int tls_recv(void *ctx, unsigned char *buf, size_t len)
+{
+	ssize_t received = recv(*(const int *)ctx, buf, len < INT_MAX ? len : INT_MAX, 0);
+	if (received >= 0) {
+		return (int)received;
+	}
+	return errno == EINTR ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
+}
+
+// Whether mbedTLS is to be called again, after an interrupted send or receive
+static bool tls_again(int ret)
+{
+	return ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE;
+}
+
+// Makes the TLS handshake with an https server, which verifies its certificate. The caller frees the context with
+// mbedtls_ssl_free(), also on failure.
+static int tls_handshake(struct connection *c, const struct scion_connectrpc_server *server, mbedtls_ssl_context *ssl)
+{
+	mbedtls_ssl_init(ssl);
+	int ret = mbedtls_ssl_setup(ssl, &server->tls->conf);
+	if (ret == 0) {
+		// The name that the certificate has to have, which is also the server name of SNI
+		ret = mbedtls_ssl_set_hostname(ssl, server->tls_name);
+	}
+	if (ret != 0) {
+		return ret == MBEDTLS_ERR_SSL_ALLOC_FAILED ? SCION_ERR_MEM_ALLOC_FAIL : SCION_ERR_TLS_SETUP_FAIL;
+	}
+	mbedtls_ssl_set_bio(ssl, &c->fd, tls_send, tls_recv, NULL);
+	c->ssl = ssl;
+	while ((ret = mbedtls_ssl_handshake(ssl)) != 0) {
+		if (!tls_again(ret)) {
+			return ret == MBEDTLS_ERR_SSL_ALLOC_FAILED ? SCION_ERR_MEM_ALLOC_FAIL :
+														 SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL;
+		}
+	}
+	return 0;
+}
+
+static int send_all(const struct connection *c, const char *buf, size_t len)
 {
 	while (len > 0) {
-		ssize_t sent = send(fd, buf, len, SEND_FLAGS);
-		if (sent < 0 && errno == EINTR) {
-			continue;
+		ssize_t sent;
+		if (c->ssl != NULL) {
+			// After WANT_READ or WANT_WRITE, mbedTLS is called again with the same data
+			int ret = mbedtls_ssl_write(c->ssl, (const unsigned char *)buf, len);
+			if (tls_again(ret)) {
+				continue;
+			}
+			sent = ret;
+		} else {
+			sent = send(c->fd, buf, len, SEND_FLAGS);
+			if (sent < 0 && errno == EINTR) {
+				continue;
+			}
 		}
 		if (sent <= 0) {
 			return SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL;
@@ -291,6 +507,34 @@ static int send_all(int fd, const char *buf, size_t len)
 		len -= (size_t)sent;
 	}
 	return 0;
+}
+
+// Receives some bytes. Returns their number, 0 once the server has closed the connection, or -1 on failure. A TLS
+// connection that the server closes without close_notify is truncated, as an attacker can close it.
+static ssize_t receive(const struct connection *c, char *buf, size_t len, bool *truncated)
+{
+	for (;;) {
+		if (c->ssl != NULL) {
+			int ret = mbedtls_ssl_read(c->ssl, (unsigned char *)buf, len);
+			if (ret >= 0) {
+				*truncated = ret == 0;
+				return ret;
+			}
+			if (ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+				return 0;
+			}
+			// A ticket of TLS 1.3 that follows the handshake
+			if (ret == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET || tls_again(ret)) {
+				continue;
+			}
+			return -1;
+		}
+		ssize_t received = recv(c->fd, buf, len, 0);
+		if (received < 0 && errno == EINTR) {
+			continue;
+		}
+		return received < 0 ? -1 : received;
+	}
 }
 
 // Finds a string in a buffer
@@ -427,7 +671,7 @@ static int parse_response(char *response, size_t len, bool closed, char **body, 
 
 // Receives a response until it is complete, which a server that keeps the connection open does not tell otherwise. On
 // success, returns the buffer of the response, which the caller frees, and its body in it.
-static int receive_response(int fd, char **response, char **body, size_t *body_len)
+static int receive_response(const struct connection *c, char **response, char **body, size_t *body_len)
 {
 	size_t size = INITIAL_RESPONSE_SIZE;
 	size_t len = 0;
@@ -452,17 +696,19 @@ static int receive_response(int fd, char **response, char **body, size_t *body_l
 			buf = bigger;
 		}
 
-		ssize_t received = recv(fd, buf + len, size - len - 1, 0);
-		if (received < 0 && errno == EINTR) {
-			continue;
-		}
+		bool truncated = false;
+		ssize_t received = receive(c, buf + len, size - len - 1, &truncated);
 		if (received < 0) {
 			ret = SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL;
 			break;
 		}
 		len += (size_t)received;
 		buf[len] = '\0';
-		ret = parse_response(buf, len, received == 0, body, body_len);
+		// A body that ends with the connection is not complete without close_notify over TLS
+		ret = parse_response(buf, len, received == 0 && !truncated, body, body_len);
+		if (ret == 1 && truncated) {
+			ret = SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+		}
 	}
 
 	if (ret != 0) {
@@ -520,15 +766,22 @@ int scion_connectrpc_call(const struct scion_connectrpc_server *server, const ch
 		header, (size_t)header_len + 1, REQUEST_HEADER, server->path_prefix, procedure, server->host, request_len);
 
 	int ret = 0;
-	int fd = connect_to_server(server);
-	if (fd < 0) {
+	struct connection c = { .fd = connect_to_server(server) };
+	if (c.fd < 0) {
 		ret = SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL;
 		goto free_header;
 	}
+	mbedtls_ssl_context ssl;
+	if (server->tls != NULL) {
+		ret = tls_handshake(&c, server, &ssl);
+		if (ret != 0) {
+			goto close_socket;
+		}
+	}
 
-	ret = send_all(fd, header, (size_t)header_len);
+	ret = send_all(&c, header, (size_t)header_len);
 	if (ret == 0) {
-		ret = send_all(fd, (const char *)request, request_len);
+		ret = send_all(&c, (const char *)request, request_len);
 	}
 	if (ret != 0) {
 		goto close_socket;
@@ -537,7 +790,7 @@ int scion_connectrpc_call(const struct scion_connectrpc_server *server, const ch
 	char *buf;
 	char *body;
 	size_t body_len;
-	ret = receive_response(fd, &buf, &body, &body_len);
+	ret = receive_response(&c, &buf, &body, &body_len);
 	if (ret != 0) {
 		goto close_socket;
 	}
@@ -548,7 +801,12 @@ int scion_connectrpc_call(const struct scion_connectrpc_server *server, const ch
 	*response_len = body_len;
 
 close_socket:
-	(void)close(fd);
+	if (server->tls != NULL) {
+		// Best effort, without waiting for the socket
+		(void)mbedtls_ssl_close_notify(&ssl);
+		mbedtls_ssl_free(&ssl);
+	}
+	(void)close(c.fd);
 
 free_header:
 	free(header);
