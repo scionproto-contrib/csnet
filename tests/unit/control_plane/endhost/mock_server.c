@@ -19,24 +19,66 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+#include <psa/crypto.h>
 
 #include "common/isd_as.h"
 #include "mock_server.h"
 #include "proto/endhost/v1/underlay.pb-c.h"
 
+// A connection of the mock server, over TLS if it has a TLS context
+struct mock_conn {
+	mbedtls_net_context net;
+	mbedtls_ssl_context *ssl;
+};
+
+static ssize_t conn_recv(struct mock_conn *c, void *buf, size_t len)
+{
+	if (c->ssl == NULL) {
+		return recv(c->net.fd, buf, len, 0);
+	}
+	int ret;
+	do {
+		ret = mbedtls_ssl_read(c->ssl, buf, len);
+	} while (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE);
+	return ret;
+}
+
+static ssize_t conn_send(struct mock_conn *c, const void *buf, size_t len)
+{
+	if (c->ssl == NULL) {
+		return write(c->net.fd, buf, len);
+	}
+	size_t sent = 0;
+	while (sent < len) {
+		int ret = mbedtls_ssl_write(c->ssl, (const unsigned char *)buf + sent, len - sent);
+		if (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE) {
+			continue;
+		}
+		if (ret <= 0) {
+			return -1;
+		}
+		sent += (size_t)ret;
+	}
+	return (ssize_t)len;
+}
+
 // Reads a request, its header and as many bytes of body as the header announces, and returns whether it is the
 // request of the reply
-static bool read_request(int fd, const struct mock_reply *reply)
+static bool read_request(struct mock_conn *c, const struct mock_reply *reply)
 {
 	char request[65536];
 	size_t len = 0;
 	char *body = NULL;
 	size_t body_len = 0;
 	while (len < sizeof(request) - 1) {
-		ssize_t received = recv(fd, request + len, sizeof(request) - 1 - len, 0);
+		ssize_t received = conn_recv(c, request + len, sizeof(request) - 1 - len);
 		if (received <= 0) {
 			return false;
 		}
@@ -61,68 +103,135 @@ static bool read_request(int fd, const struct mock_reply *reply)
 		   || (body_len == reply->request_len && memcmp(body, reply->request, reply->request_len) == 0);
 }
 
-void mock_server_start(struct mock_server *server, const struct mock_reply *replies, size_t n_replies, bool unix_socket)
+// The TLS configuration of the mock server
+struct mock_tls {
+	mbedtls_ssl_config conf;
+	mbedtls_x509_crt cert;
+	mbedtls_pk_context key;
+};
+
+static void mock_tls_init(struct mock_tls *tls, const char *cert_name)
+{
+	char cert_path[512];
+	(void)snprintf(cert_path, sizeof(cert_path), "%s/%s", TEST_TLS_DATA_DIR, cert_name);
+	if (psa_crypto_init() != PSA_SUCCESS) {
+		_exit(2);
+	}
+	mbedtls_ssl_config_init(&tls->conf);
+	mbedtls_x509_crt_init(&tls->cert);
+	mbedtls_pk_init(&tls->key);
+	if (mbedtls_x509_crt_parse_file(&tls->cert, cert_path) != 0
+		|| mbedtls_pk_parse_keyfile(&tls->key, MOCK_TLS_FILE("server.key"), NULL) != 0
+		|| mbedtls_ssl_config_defaults(
+			   &tls->conf, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)
+			   != 0
+		|| mbedtls_ssl_conf_own_cert(&tls->conf, &tls->cert, &tls->key) != 0) {
+		_exit(2);
+	}
+}
+
+// Answers the connections with the replies in the child process, and exits with 0 if all the requests were expected
+static void serve(int listen_fd, const struct mock_reply *replies, size_t n_replies, const char *cert_name)
+{
+	// A test that does not make all the requests fails instead of waiting forever, and a client that closes the
+	// connection does not terminate the server
+	alarm(10);
+	(void)signal(SIGPIPE, SIG_IGN);
+	struct mock_tls tls;
+	if (cert_name != NULL) {
+		mock_tls_init(&tls, cert_name);
+	}
+	const char *bad_request = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
+	bool all_expected = true;
+	for (size_t i = 0; i < n_replies; i++) {
+		const struct mock_reply *reply = &replies[i];
+		struct mock_conn c = { .net.fd = accept(listen_fd, NULL, NULL) };
+		if (c.net.fd < 0) {
+			_exit(1);
+		}
+		mbedtls_ssl_context ssl;
+		if (cert_name != NULL) {
+			mbedtls_ssl_init(&ssl);
+			if (mbedtls_ssl_setup(&ssl, &tls.conf) != 0) {
+				_exit(2);
+			}
+			mbedtls_ssl_set_bio(&ssl, &c.net, mbedtls_net_send, mbedtls_net_recv, NULL);
+			c.ssl = &ssl;
+			int ret;
+			do {
+				ret = mbedtls_ssl_handshake(&ssl);
+			} while (ret == MBEDTLS_ERR_SSL_WANT_READ || ret == MBEDTLS_ERR_SSL_WANT_WRITE);
+			if (ret != 0 || reply->rejected) {
+				// The handshake fails if and only if the client rejects the server
+				all_expected = all_expected && ret != 0 && reply->rejected;
+				mbedtls_ssl_free(&ssl);
+				(void)close(c.net.fd);
+				continue;
+			}
+		}
+
+		if (!read_request(&c, reply)) {
+			all_expected = false;
+			(void)conn_send(&c, bad_request, strlen(bad_request));
+		} else if (reply->response != NULL) {
+			(void)conn_send(&c, reply->response, reply->response_len);
+		}
+		if (reply->keep_open) {
+			char buf[256];
+			while (conn_recv(&c, buf, sizeof(buf)) > 0) {
+			}
+		}
+		if (c.ssl != NULL) {
+			if (!reply->no_close_notify) {
+				(void)mbedtls_ssl_close_notify(c.ssl);
+			}
+			mbedtls_ssl_free(c.ssl);
+		}
+		(void)close(c.net.fd);
+	}
+	_exit(all_expected ? 0 : 1);
+}
+
+static void start(struct mock_server *server, const struct mock_reply *replies, size_t n_replies, const char *cert_name)
 {
 	memset(server, 0, sizeof(*server));
-	int listen_fd;
-	if (unix_socket) {
-		struct sockaddr_un addr = { .sun_family = AF_UNIX };
-		(void)snprintf(server->unix_path, sizeof(server->unix_path), "/tmp/csnet-mock-%d.sock", (int)getpid());
-		(void)unlink(server->unix_path);
-		(void)strcpy(addr.sun_path, server->unix_path);
-		listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-		assert_true(listen_fd >= 0);
-		assert_int_equal(bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)), 0);
-		(void)snprintf(server->url, sizeof(server->url), "unix:%s", server->unix_path);
+	struct sockaddr_in addr = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+	int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+	assert_true(listen_fd >= 0);
+	assert_int_equal(bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)), 0);
+	socklen_t addr_len = sizeof(addr);
+	assert_int_equal(getsockname(listen_fd, (struct sockaddr *)&addr, &addr_len), 0);
+	server->port = ntohs(addr.sin_port);
+	if (cert_name != NULL) {
+		(void)snprintf(server->url, sizeof(server->url), "https://localhost:%u/api", server->port);
 	} else {
-		struct sockaddr_in addr = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
-		listen_fd = socket(AF_INET, SOCK_STREAM, 0);
-		assert_true(listen_fd >= 0);
-		assert_int_equal(bind(listen_fd, (struct sockaddr *)&addr, sizeof(addr)), 0);
-		socklen_t addr_len = sizeof(addr);
-		assert_int_equal(getsockname(listen_fd, (struct sockaddr *)&addr, &addr_len), 0);
-		(void)snprintf(server->url, sizeof(server->url), "http://127.0.0.1:%u/api", ntohs(addr.sin_port));
+		(void)snprintf(server->url, sizeof(server->url), "http://127.0.0.1:%u/api", server->port);
 	}
 	assert_int_equal(listen(listen_fd, (int)n_replies), 0);
 
 	server->pid = fork();
 	assert_true(server->pid >= 0);
 	if (server->pid == 0) {
-		// A test that does not make all the requests fails instead of waiting forever
-		alarm(10);
-		const char *bad_request = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
-		bool all_expected = true;
-		for (size_t i = 0; i < n_replies; i++) {
-			int fd = accept(listen_fd, NULL, NULL);
-			if (fd < 0) {
-				_exit(1);
-			}
-			bool expected = read_request(fd, &replies[i]);
-			if (!expected) {
-				all_expected = false;
-				(void)write(fd, bad_request, strlen(bad_request));
-			} else if (replies[i].response != NULL) {
-				(void)write(fd, replies[i].response, replies[i].response_len);
-			}
-			if (replies[i].keep_open) {
-				char buf[256];
-				while (recv(fd, buf, sizeof(buf), 0) > 0) {
-				}
-			}
-			(void)close(fd);
-		}
-		_exit(all_expected ? 0 : 1);
+		serve(listen_fd, replies, n_replies, cert_name);
 	}
 	(void)close(listen_fd);
+}
+
+void mock_server_start(struct mock_server *server, const struct mock_reply *replies, size_t n_replies)
+{
+	start(server, replies, n_replies, NULL);
+}
+
+void mock_server_start_tls(
+	struct mock_server *server, const struct mock_reply *replies, size_t n_replies, const char *cert_name)
+{
+	start(server, replies, n_replies, cert_name);
 }
 
 void mock_server_stop(struct mock_server *server)
 {
 	int status;
 	assert_int_equal(waitpid(server->pid, &status, 0), server->pid);
-	if (server->unix_path[0] != '\0') {
-		(void)unlink(server->unix_path);
-	}
 	assert_true(WIFEXITED(status));
 	assert_int_equal(WEXITSTATUS(status), 0);
 }

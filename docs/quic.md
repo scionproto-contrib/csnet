@@ -97,7 +97,7 @@ Two small adaptations make picotls work with mbedTLS 4 and ngtcp2, all in `lib/q
   picotls' mbedTLS binding includes.
 
 Unit tests (`tests/unit/quic`, no SCION network needed): an in-process QUIC server on a SCION socket in the local
-AS, with the same TLS library, and the test certificates in `tests/unit/quic/testdata` (valid until 2126, regenerated with `generate.sh` there):
+AS, with the same TLS library, and the test certificates in `tests/unit/testdata/tls` (valid until 2126, regenerated with `generate.sh` there):
 
 ```bash
 cmake -DBUILD_QUIC=ON -DBUILD_TESTS=ON -B build-quic . && cmake --build build-quic --target unit_tests

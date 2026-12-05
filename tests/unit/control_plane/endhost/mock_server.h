@@ -30,22 +30,31 @@ struct mock_reply {
 	const uint8_t *response; // the HTTP response, NULL to close the connection without an answer
 	size_t response_len;
 	bool keep_open; // whether the server keeps the connection open after the response, until the client closes it
+	bool rejected; // with TLS, whether the client rejects the certificate of the server, so that the handshake fails
+	bool no_close_notify; // with TLS, whether the server closes the connection without close_notify
 };
 
 // A server in a child process that answers one connection with each reply, in order
 struct mock_server {
 	pid_t pid;
 	char url[128];
-	char unix_path[64]; // the path of the Unix socket, empty for TCP
+	unsigned int port; // the port on the loopback interface
 };
 
-// Starts a mock server on a free port of the loopback interface, or on a Unix socket
-void mock_server_start(
-	struct mock_server *server, const struct mock_reply *replies, size_t n_replies, bool unix_socket);
+// Starts a mock server on a free port of the loopback interface, http://127.0.0.1:<port>/api
+void mock_server_start(struct mock_server *server, const struct mock_reply *replies, size_t n_replies);
+
+// Starts a mock server over TLS on a free port of the loopback interface, https://localhost:<port>/api, which presents
+// a certificate of the test data, server.pem (localhost and 127.0.0.1) or wrong_name.pem, with server.key
+void mock_server_start_tls(
+	struct mock_server *server, const struct mock_reply *replies, size_t n_replies, const char *cert_name);
 
 // Waits until the mock server has answered all the connections, and fails if it did not answer them all, or if a
 // request was not the expected one
 void mock_server_stop(struct mock_server *server);
+
+// The path of a file of the test data of TLS, see tests/unit/testdata/tls/generate.sh
+#define MOCK_TLS_FILE(name) TEST_TLS_DATA_DIR "/" name
 
 // Returns an HTTP response with the status 200 and a body, which the caller frees
 uint8_t *mock_ok_response(const uint8_t *body, size_t body_len, size_t *response_len);

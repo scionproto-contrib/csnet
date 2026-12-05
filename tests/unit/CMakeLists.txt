@@ -51,6 +51,7 @@ add_dependencies(unit_tests cmocka)
 target_compile_definitions(unit_tests PRIVATE
         TEST_TOPOLOGY_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/control_plane/testdata"
         TEST_PKI_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/control_plane/testdata/pki"
+        TEST_TLS_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/tls"
 )
 
 # Link SCION library and cmocka to tests
@@ -74,7 +75,7 @@ if (BUILD_QUIC)
             ${SCION_QUIC_TEST_SOURCES}
     )
     add_dependencies(quic_tests cmocka)
-    target_compile_definitions(quic_tests PRIVATE QUIC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/quic/testdata")
+    target_compile_definitions(quic_tests PRIVATE QUIC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/testdata/tls")
     target_include_directories(quic_tests PRIVATE ${PROJECT_SOURCE_DIR}/lib ${DEPENDENCY_INSTALL_DIR}/include
             ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(quic_tests PRIVATE scion_quic scion_quic_internal)

@@ -116,8 +116,8 @@ static void expect_trc_request(struct mock_reply *reply, scion_isd isd, uint64_t
 }
 
 // Creates a topology and its network from a mock server that answers with the underlays and then with the other
-// responses
-static void create_network(const struct mock_reply *replies, size_t n_replies, struct mock_server *mock,
+// responses, over TLS with the test CA if it should
+static void create_network_tls(const struct mock_reply *replies, size_t n_replies, bool tls, struct mock_server *mock,
 	struct scion_topology **topology, struct scion_network **net)
 {
 	// The topology asks for the underlays of all the local ASes
@@ -127,11 +127,21 @@ static void create_network(const struct mock_reply *replies, size_t n_replies, s
 	expect_request(&all_replies[0], &request.base, request_buf);
 	all_replies[0].response = mock_underlays_response(false, &all_replies[0].response_len);
 	memcpy(&all_replies[1], replies, n_replies * sizeof(*replies));
-	mock_server_start(mock, all_replies, 1 + n_replies, false);
+	if (tls) {
+		mock_server_start_tls(mock, all_replies, 1 + n_replies, "server.pem");
+	} else {
+		mock_server_start(mock, all_replies, 1 + n_replies);
+	}
 	free((void *)all_replies[0].response);
 
-	assert_int_equal(scion_topology_from_endhost_api(topology, mock->url, 0), 0);
+	assert_int_equal(scion_topology_from_endhost_api_with_ca(topology, mock->url, 0, MOCK_TLS_FILE("ca.pem")), 0);
 	assert_int_equal(scion_network(net, *topology), 0);
+}
+
+static void create_network(const struct mock_reply *replies, size_t n_replies, struct mock_server *mock,
+	struct scion_topology **topology, struct scion_network **net)
+{
+	create_network_tls(replies, n_replies, false, mock, topology, net);
 }
 
 static void test_fetch_no_segments(void **)
@@ -232,9 +242,10 @@ static void assert_segments(
 	assert_true(segments->list[0]->as_entries[0]->local == ia);
 }
 
-// Fetches the segments from src to dst from a mock endhost API that answers with a response
-static void fetch_mock_segments(const Scion__Endhost__V1__ListSegmentsResponse *response, scion_ia src, scion_ia dst,
-	struct scion_path_segment_list *ups, struct scion_path_segment_list *cores, struct scion_path_segment_list *downs)
+// Fetches the segments from src to dst from a mock endhost API that answers with a response, over https if tls is set
+static void fetch_mock_segments(const Scion__Endhost__V1__ListSegmentsResponse *response, bool tls, scion_ia src,
+	scion_ia dst, struct scion_path_segment_list *ups, struct scion_path_segment_list *cores,
+	struct scion_path_segment_list *downs)
 {
 	uint8_t body[2048];
 	assert_true(scion__endhost__v1__list_segments_response__get_packed_size(response) <= sizeof(body));
@@ -247,7 +258,7 @@ static void fetch_mock_segments(const Scion__Endhost__V1__ListSegmentsResponse *
 	struct mock_server mock;
 	struct scion_topology *topology;
 	struct scion_network *net;
-	create_network(&reply, 1, &mock, &topology, &net);
+	create_network_tls(&reply, 1, tls, &mock, &topology, &net);
 	free((void *)reply.response);
 
 	assert_int_equal(scion_fetch_segments(net, src, dst, ups, cores, downs), 0);
@@ -265,7 +276,7 @@ static void free_segment_lists(
 }
 
 // The up, core and down segments of a response keep their types, see the SegmentType of seg.proto
-static void test_fetch_up_core_and_down_segments(void **)
+static void fetch_up_core_and_down_segments(bool tls)
 {
 	// A path from src through the core ASes core_1 and core_2 to dst
 	scion_ia src = parse_ia("1-ff00:0:111");
@@ -290,13 +301,24 @@ static void test_fetch_up_core_and_down_segments(void **)
 	response.n_down_segments = 1;
 	response.down_segments = downs;
 	struct scion_path_segment_list up_list, core_list, down_list;
-	fetch_mock_segments(&response, src, dst, &up_list, &core_list, &down_list);
+	fetch_mock_segments(&response, tls, src, dst, &up_list, &core_list, &down_list);
 
 	// Each list has the segment of its type
 	assert_segments(&up_list, UP_SEGMENT, 0x1111, core_1);
 	assert_segments(&core_list, CORE_SEGMENT, 0x2222, core_2);
 	assert_segments(&down_list, DOWN_SEGMENT, 0x3333, core_2);
 	free_segment_lists(&up_list, &core_list, &down_list);
+}
+
+static void test_fetch_up_core_and_down_segments(void **)
+{
+	fetch_up_core_and_down_segments(false);
+}
+
+// The same over https, with the CA of the certificate of the endhost API
+static void test_fetch_segments_over_https(void **)
+{
+	fetch_up_core_and_down_segments(true);
 }
 
 // A malformed segment, which a network without TRCs does not verify, is left out, and the other segments are kept
@@ -337,7 +359,7 @@ static void test_fetch_malformed_segments(void **)
 	response.n_down_segments = 1;
 	response.down_segments = downs;
 	struct scion_path_segment_list up_list, core_list, down_list;
-	fetch_mock_segments(&response, src, dst, &up_list, &core_list, &down_list);
+	fetch_mock_segments(&response, false, src, dst, &up_list, &core_list, &down_list);
 
 	// Only the good segment is left
 	assert_segments(&up_list, UP_SEGMENT, 0x1111, core_1);
@@ -461,6 +483,7 @@ int run_endhost_api_tests(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_fetch_no_segments),
 		cmocka_unit_test(test_fetch_up_core_and_down_segments),
+		cmocka_unit_test(test_fetch_segments_over_https),
 		cmocka_unit_test(test_fetch_malformed_segments),
 		cmocka_unit_test(test_fetch_segments_error),
 		cmocka_unit_test(test_fetch_chain),
