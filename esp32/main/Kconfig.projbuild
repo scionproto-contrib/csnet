@@ -10,5 +10,8 @@ menu "csnet example"
         depends on CSNET_ENDHOST_API
         default "http://192.168.1.1:8080"
         help
-            The URL of the endhost API of the local AS, http://<host>[:<port>][/<prefix>].
+            The URL of the endhost API of the local AS, https://<host>[:<port>] or
+            http://<host>[:<port>]. Over https, the certificate of the endhost API is verified with the
+            certificate bundle of ESP-IDF (MBEDTLS_CERTIFICATE_BUNDLE), so it has to be issued by a public CA; plain
+            http does not authenticate the endhost API and needs a trusted network.
 endmenu
