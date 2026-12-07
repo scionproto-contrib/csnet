@@ -54,6 +54,15 @@
 #define SEND_FLAGS 0
 #endif
 
+// The error of a failed lookup: a name that cannot be looked up now is not invalid, as it might resolve later
+static int lookup_error(int error, bool numeric_host)
+{
+	if (numeric_host) {
+		return SCION_ERR_ADDR_INVALID;
+	}
+	return error == EAI_MEMORY ? SCION_ERR_MEM_ALLOC_FAIL : SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL;
+}
+
 int scion_connectrpc_parse_address(const char *str, size_t len, bool allow_names, uint16_t default_port,
 	struct sockaddr_storage *addr, socklen_t *addr_len)
 {
@@ -122,8 +131,9 @@ int scion_connectrpc_parse_address(const char *str, size_t len, bool allow_names
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_NUMERICSERV | (allow_names ? 0 : AI_NUMERICHOST);
 	struct addrinfo *result;
-	if (getaddrinfo(host_str, port_str, &hints, &result) != 0) {
-		return SCION_ERR_ADDR_INVALID;
+	int error = getaddrinfo(host_str, port_str, &hints, &result);
+	if (error != 0) {
+		return lookup_error(error, !allow_names);
 	}
 	int ret = SCION_ERR_ADDR_INVALID;
 	if (result != NULL && result->ai_addrlen <= sizeof(*addr)) {
