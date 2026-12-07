@@ -31,7 +31,8 @@ struct scion_connectrpc_server {
 
 /*
  * Sets up a server from a URL of the form "http://<host>[:<port>][/<prefix>]" or "unix:<path>". The host is an IPv4
- * address, an IPv6 address in brackets, or a name. Returns SCION_ERR_NOT_SUPPORTED for an https URL,
+ * address, an IPv6 address in brackets, or a name, and the URL has no user information, query or fragment, and no
+ * spaces or control characters. Returns SCION_ERR_NOT_SUPPORTED for an https URL,
  * SCION_ERR_ADDR_INVALID for another invalid URL, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no address
  * or cannot be looked up.
  */

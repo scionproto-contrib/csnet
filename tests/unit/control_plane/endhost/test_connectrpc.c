@@ -82,6 +82,33 @@ static void test_server_init_invalid_urls(void **)
 	assert_int_equal(scion_connectrpc_server_init(&server, "unix:"), SCION_ERR_ADDR_INVALID);
 }
 
+// A URL without a query, a fragment, user information, spaces or control characters, which the request would contain
+static void test_server_init_invalid_characters(void **)
+{
+	const char *invalid[] = {
+		"http://10.0.0.1/api?x=1",
+		"http://10.0.0.1/api#f",
+		"http://10.0.0.1/a b",
+		"http://10.0.0.1/a\tb",
+		"http://10.0.0.1/a\r\nX-Injected: 1",
+		"http://10.0.0.1/a\x7f",
+		"http://10.0.0.1:80?x=1",
+		"http://10.0.0.1:80#f",
+		"http://user@10.0.0.1:80",
+		"http://csnet.invalid?x=1",
+		"http://csnet.invalid#f",
+		"http://csnet .invalid",
+		"http://csnet.invalid\r\nX-Injected: 1",
+	};
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		struct scion_connectrpc_server server;
+		int ret = scion_connectrpc_server_init(&server, invalid[i]);
+		if (ret != SCION_ERR_ADDR_INVALID) {
+			fail_msg("%s: %d", invalid[i], ret);
+		}
+	}
+}
+
 // A name that cannot be looked up is a valid address of a server that cannot be reached, for now
 static void test_server_init_unknown_name(void **)
 {
@@ -265,6 +292,7 @@ int run_connectrpc_tests(void)
 		cmocka_unit_test(test_server_init_ipv6_default_port),
 		cmocka_unit_test(test_server_init_unix_socket),
 		cmocka_unit_test(test_server_init_invalid_urls),
+		cmocka_unit_test(test_server_init_invalid_characters),
 		cmocka_unit_test(test_server_init_unknown_name),
 		cmocka_unit_test(test_parse_router_addresses),
 		cmocka_unit_test(test_parse_invalid_router_addresses),
