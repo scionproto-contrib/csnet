@@ -63,19 +63,36 @@ static int lookup_error(int error, bool numeric_host)
 	return error == EAI_MEMORY ? SCION_ERR_MEM_ALLOC_FAIL : SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL;
 }
 
-int scion_connectrpc_parse_address(const char *str, size_t len, bool allow_names, uint16_t default_port,
-	struct sockaddr_storage *addr, socklen_t *addr_len)
+// Parses a port of 1 to 5 digits, from 1 to 65535
+static bool parse_port(const char *str, size_t len, uint16_t *port)
 {
-	assert(str);
-	assert(addr);
-	assert(addr_len);
+	if (len == 0 || len > strlen("65535")) {
+		return false;
+	}
+	uint32_t value = 0;
+	for (size_t i = 0; i < len; i++) {
+		if (str[i] < '0' || str[i] > '9') {
+			return false;
+		}
+		value = value * 10 + (uint32_t)(str[i] - '0');
+	}
+	if (value == 0 || value > UINT16_MAX) {
+		return false;
+	}
+	*port = (uint16_t)value;
+	return true;
+}
 
-	// The host is either in brackets, or ends at the last colon
+// Looks up the addresses of "<host>[:<port>]", see scion_connectrpc_parse_address()
+static int lookup(const char *str, size_t len, bool allow_names, uint16_t default_port, struct addrinfo **result)
+{
+	// The host is either an IPv6 address in brackets, or ends at the colon before the port
 	const char *host = str;
-	size_t host_len;
+	size_t host_len = len;
 	const char *port = NULL;
 	size_t port_len = 0;
-	if (len > 0 && str[0] == '[') {
+	bool bracketed = len > 0 && str[0] == '[';
+	if (bracketed) {
 		const char *end = memchr(str, ']', len);
 		if (end == NULL) {
 			return SCION_ERR_ADDR_INVALID;
@@ -92,57 +109,57 @@ int scion_connectrpc_parse_address(const char *str, size_t len, bool allow_names
 			port_len = rest_len - 1;
 		}
 	} else {
-		const char *colon = NULL;
-		for (size_t i = 0; i < len; i++) {
-			if (str[i] == ':') {
-				colon = &str[i];
-			}
-		}
-		host_len = colon == NULL ? len : (size_t)(colon - str);
+		// An IPv6 address without brackets has several colons, and is not valid, as its port is ambiguous
+		const char *colon = memchr(str, ':', len);
 		if (colon != NULL) {
+			host_len = (size_t)(colon - str);
 			port = colon + 1;
 			port_len = len - host_len - 1;
 		}
 	}
 
+	uint16_t port_value = default_port;
+	if (port == NULL ? !allow_names : !parse_port(port, port_len, &port_value)) {
+		return SCION_ERR_ADDR_INVALID;
+	}
 	char host_str[MAX_HOST_LEN + 1];
-	char port_str[sizeof("65535")];
-	if (host_len == 0 || host_len >= sizeof(host_str)
-		|| (port != NULL && (port_len == 0 || port_len >= sizeof(port_str))) || (port == NULL && !allow_names)) {
+	if (host_len == 0 || host_len >= sizeof(host_str)) {
 		return SCION_ERR_ADDR_INVALID;
 	}
 	(void)memcpy(host_str, host, host_len);
 	host_str[host_len] = '\0';
-	if (port == NULL) {
-		(void)snprintf(port_str, sizeof(port_str), "%u", default_port);
-	} else {
-		(void)memcpy(port_str, port, port_len);
-		port_str[port_len] = '\0';
-	}
+	char port_str[sizeof("65535")];
+	(void)snprintf(port_str, sizeof(port_str), "%u", port_value);
 
-	char *port_end;
-	unsigned long port_value = strtoul(port_str, &port_end, 10);
-	if (*port_end != '\0' || port_value > UINT16_MAX) {
-		return SCION_ERR_ADDR_INVALID;
-	}
-
+	// A host in brackets is an IPv6 address, and a host that is not a name is an IPv4 address
+	bool numeric_host = bracketed || !allow_names;
 	struct addrinfo hints = { 0 };
-	hints.ai_family = AF_UNSPEC;
+	hints.ai_family = bracketed ? AF_INET6 : (allow_names ? AF_UNSPEC : AF_INET);
 	hints.ai_socktype = SOCK_STREAM;
-	hints.ai_flags = AI_NUMERICSERV | (allow_names ? 0 : AI_NUMERICHOST);
-	struct addrinfo *result;
-	int error = getaddrinfo(host_str, port_str, &hints, &result);
+	hints.ai_flags = AI_NUMERICSERV | (numeric_host ? AI_NUMERICHOST : 0);
+	int error = getaddrinfo(host_str, port_str, &hints, result);
 	if (error != 0) {
-		return lookup_error(error, !allow_names);
+		return lookup_error(error, numeric_host);
 	}
-	int ret = SCION_ERR_ADDR_INVALID;
-	if (result != NULL && result->ai_addrlen <= sizeof(*addr)) {
-		(void)memcpy(addr, result->ai_addr, result->ai_addrlen);
-		*addr_len = (socklen_t)result->ai_addrlen;
-		ret = 0;
+	return 0;
+}
+
+int scion_connectrpc_parse_address(const char *str, size_t len, bool allow_names, uint16_t default_port,
+	struct sockaddr_storage *addr, socklen_t *addr_len)
+{
+	assert(str);
+	assert(addr);
+	assert(addr_len);
+
+	struct addrinfo *result;
+	int ret = lookup(str, len, allow_names, default_port, &result);
+	if (ret != 0) {
+		return ret;
 	}
+	(void)memcpy(addr, result->ai_addr, result->ai_addrlen);
+	*addr_len = (socklen_t)result->ai_addrlen;
 	freeaddrinfo(result);
-	return ret;
+	return 0;
 }
 
 int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const char *url)

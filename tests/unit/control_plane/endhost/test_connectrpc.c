@@ -119,6 +119,50 @@ static void test_parse_router_addresses(void **)
 		scion_connectrpc_parse_address(no_port, strlen(no_port), false, 0, &addr, &addr_len), SCION_ERR_ADDR_INVALID);
 }
 
+// A port has 1 to 5 digits, and an IPv6 address is in brackets, an IPv4 address not
+static void test_parse_invalid_router_addresses(void **)
+{
+	const char *invalid[] = {
+		"192.0.2.1:0",
+		"192.0.2.1:-0",
+		"192.0.2.1:+80",
+		"192.0.2.1: 80",
+		"192.0.2.1:80 ",
+		"192.0.2.1:65536",
+		"192.0.2.1:000080",
+		"192.0.2.1:",
+		"[192.0.2.1]:80",
+		"::1:80",
+		"2001:db8::1:30042",
+		"[2001:db8::1]",
+		"[2001:db8::1]:",
+		"[2001:db8::1]x80",
+		"[2001:db8::1]:0",
+	};
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		struct sockaddr_storage addr;
+		socklen_t addr_len;
+		int ret = scion_connectrpc_parse_address(invalid[i], strlen(invalid[i]), false, 0, &addr, &addr_len);
+		if (ret != SCION_ERR_ADDR_INVALID) {
+			fail_msg("%s: %d", invalid[i], ret);
+		}
+	}
+
+	struct sockaddr_storage addr;
+	socklen_t addr_len;
+	const char *max_port = "192.0.2.1:65535";
+	assert_int_equal(scion_connectrpc_parse_address(max_port, strlen(max_port), false, 0, &addr, &addr_len), 0);
+	assert_int_equal(ntohs(((struct sockaddr_in *)&addr)->sin_port), 65535);
+	const char *leading_zero = "192.0.2.1:0080";
+	assert_int_equal(scion_connectrpc_parse_address(leading_zero, strlen(leading_zero), false, 0, &addr, &addr_len), 0);
+	assert_int_equal(ntohs(((struct sockaddr_in *)&addr)->sin_port), 80);
+
+	struct scion_connectrpc_server server;
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://10.0.0.1:0"), SCION_ERR_ADDR_INVALID);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://::1"), SCION_ERR_ADDR_INVALID);
+	assert_int_equal(scion_connectrpc_server_init(&server, "http://[10.0.0.1]:80"), SCION_ERR_ADDR_INVALID);
+}
+
 // Calls the procedure on a mock server that answers with a response, and checks the result
 static void assert_call(const char *response, bool unix_socket, int expected, const char *expected_message)
 {
@@ -223,6 +267,7 @@ int run_connectrpc_tests(void)
 		cmocka_unit_test(test_server_init_invalid_urls),
 		cmocka_unit_test(test_server_init_unknown_name),
 		cmocka_unit_test(test_parse_router_addresses),
+		cmocka_unit_test(test_parse_invalid_router_addresses),
 		cmocka_unit_test(test_call_content_length),
 		cmocka_unit_test(test_call_chunked),
 		cmocka_unit_test(test_call_until_closed),
