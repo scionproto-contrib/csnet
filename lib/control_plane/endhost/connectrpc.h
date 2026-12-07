@@ -43,10 +43,10 @@ int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const c
 void scion_connectrpc_server_free_members(struct scion_connectrpc_server *server);
 
 /*
- * Parses an address of the form "<host>:<port>", where the host is an IPv4 address or an IPv6 address in brackets. If
- * names are allowed, the host may also be a name, and the port may be left out to use a default port. Returns
- * SCION_ERR_ADDR_INVALID if the address is invalid, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no
- * address or cannot be looked up.
+ * Parses an address of the form "<host>:<port>", where the host is an IPv4 address or an IPv6 address in brackets, and
+ * the port has 1 to 5 digits, from 1 to 65535. If names are allowed, the host may also be a name, and the port may be
+ * left out to use a default port. Returns SCION_ERR_ADDR_INVALID if the address is invalid, and
+ * SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no address or cannot be looked up.
  */
 int scion_connectrpc_parse_address(const char *str, size_t len, bool allow_names, uint16_t default_port,
 	struct sockaddr_storage *addr, socklen_t *addr_len);
