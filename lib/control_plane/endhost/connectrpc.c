@@ -162,6 +162,18 @@ int scion_connectrpc_parse_address(const char *str, size_t len, bool allow_names
 	return 0;
 }
 
+// Whether a part of an http URL fits a request: no space, control character, query, fragment or user information
+static bool is_valid_url_part(const char *str, size_t len, bool authority)
+{
+	for (size_t i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)str[i];
+		if (c <= ' ' || c == 0x7f || c == '?' || c == '#' || (authority && c == '@')) {
+			return false;
+		}
+	}
+	return true;
+}
+
 int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const char *url)
 {
 	assert(server);
@@ -194,6 +206,10 @@ int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const c
 		const char *authority = url + strlen(http);
 		const char *slash = strchr(authority, '/');
 		size_t authority_len = slash == NULL ? strlen(authority) : (size_t)(slash - authority);
+		if (!is_valid_url_part(authority, authority_len, true)
+			|| (slash != NULL && !is_valid_url_part(slash, strlen(slash), false))) {
+			return SCION_ERR_ADDR_INVALID;
+		}
 		int ret = scion_connectrpc_parse_address(
 			authority, authority_len, true, HTTP_PORT, &server->addr, &server->addr_len);
 		if (ret != 0) {
