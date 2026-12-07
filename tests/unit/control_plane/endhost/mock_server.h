@@ -19,9 +19,14 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+// The size of a buffer for the packed protobuf message of a request
+#define MAX_REQUEST_SIZE 64
+
 // The answer of the mock server to one connection
 struct mock_reply {
 	const char *path; // the path of the request, the server answers 400 to another one
+	const uint8_t *request; // the protobuf message of the request, NULL for any, else 400 to another one
+	size_t request_len;
 	const uint8_t *response; // the HTTP response, NULL to close the connection without an answer
 	size_t response_len;
 };
@@ -37,7 +42,8 @@ struct mock_server {
 void mock_server_start(
 	struct mock_server *server, const struct mock_reply *replies, size_t n_replies, bool unix_socket);
 
-// Waits until the mock server has answered all the connections
+// Waits until the mock server has answered all the connections, and fails if it did not answer them all, or if a
+// request was not the expected one
 void mock_server_stop(struct mock_server *server);
 
 // Returns an HTTP response with the status 200 and a body, which the caller frees

@@ -108,7 +108,10 @@ static void test_parse_router_addresses(void **)
 // Calls the procedure on a mock server that answers with a response, and checks the result
 static void assert_call(const char *response, bool unix_socket, int expected, const char *expected_message)
 {
+	const uint8_t request[] = { 0x08, 0x01 };
 	struct mock_reply reply = { .path = "/api" PROCEDURE,
+		.request = request,
+		.request_len = sizeof(request),
 		.response = (const uint8_t *)response,
 		.response_len = response == NULL ? 0 : strlen(response) };
 	if (unix_socket) {
@@ -119,7 +122,6 @@ static void assert_call(const char *response, bool unix_socket, int expected, co
 
 	struct scion_connectrpc_server server;
 	assert_int_equal(scion_connectrpc_server_init(&server, mock.url), 0);
-	const uint8_t request[] = { 0x08, 0x01 };
 	uint8_t *message = NULL;
 	size_t message_len = 0;
 	int ret = scion_connectrpc_call(&server, PROCEDURE, request, sizeof(request), &message, &message_len);
@@ -157,7 +159,7 @@ static void test_call_unix_socket(void **)
 
 static void test_call_error_status(void **)
 {
-	assert_call("HTTP/1.1 501 Not Implemented\r\nContent-Type: application/json\r\nContent-Length: 23\r\n\r\n"
+	assert_call("HTTP/1.1 501 Not Implemented\r\nContent-Type: application/json\r\nContent-Length: 24\r\n\r\n"
 				"{\"code\":\"unimplemented\"}",
 		false, SCION_ERR_CONTROL_SERVICE_ERROR, NULL);
 }
