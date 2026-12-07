@@ -22,6 +22,7 @@
 #include "control_plane/topology.h"
 #include "data_plane/underlay.h"
 #include "mock_server.h"
+#include "proto/endhost/v1/underlay.pb-c.h"
 #include "scion/scion.h"
 #include "test_topology_api.h"
 
@@ -37,7 +38,11 @@ static scion_ia parse_ia(const char *str)
 // Creates a topology from a mock server that answers with the underlays
 static int create_topology(scion_ia ia, bool two_local_ases, struct scion_topology **topology)
 {
-	struct mock_reply reply = { .path = LIST_UNDERLAYS_PATH };
+	Scion__Endhost__V1__ListUnderlaysRequest request = SCION__ENDHOST__V1__LIST_UNDERLAYS_REQUEST__INIT;
+	request.isd_as = ia;
+	uint8_t request_buf[MAX_REQUEST_SIZE];
+	struct mock_reply reply = { .path = LIST_UNDERLAYS_PATH, .request = request_buf };
+	reply.request_len = scion__endhost__v1__list_underlays_request__pack(&request, request_buf);
 	reply.response = mock_underlays_response(two_local_ases, &reply.response_len);
 	struct mock_server mock;
 	mock_server_start(&mock, &reply, 1, false);

@@ -27,8 +27,9 @@
 #include "mock_server.h"
 #include "proto/endhost/v1/underlay.pb-c.h"
 
-// Reads a request, its header and as many bytes of body as the header announces, and returns whether it has a path
-static bool read_request(int fd, const char *path)
+// Reads a request, its header and as many bytes of body as the header announces, and returns whether it is the
+// request of the reply
+static bool read_request(int fd, const struct mock_reply *reply)
 {
 	char request[65536];
 	size_t len = 0;
@@ -52,8 +53,12 @@ static bool read_request(int fd, const char *path)
 	}
 
 	char request_line[256];
-	(void)snprintf(request_line, sizeof(request_line), "POST %s HTTP/1.1\r\n", path);
-	return strncmp(request, request_line, strlen(request_line)) == 0;
+	(void)snprintf(request_line, sizeof(request_line), "POST %s HTTP/1.1\r\n", reply->path);
+	if (body == NULL || strncmp(request, request_line, strlen(request_line)) != 0) {
+		return false;
+	}
+	return reply->request == NULL
+		   || (body_len == reply->request_len && memcmp(body, reply->request, reply->request_len) == 0);
 }
 
 void mock_server_start(struct mock_server *server, const struct mock_reply *replies, size_t n_replies, bool unix_socket)
@@ -83,21 +88,25 @@ void mock_server_start(struct mock_server *server, const struct mock_reply *repl
 	server->pid = fork();
 	assert_true(server->pid >= 0);
 	if (server->pid == 0) {
+		// A test that does not make all the requests fails instead of waiting forever
+		alarm(10);
 		const char *bad_request = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
+		bool all_expected = true;
 		for (size_t i = 0; i < n_replies; i++) {
 			int fd = accept(listen_fd, NULL, NULL);
 			if (fd < 0) {
 				_exit(1);
 			}
-			bool expected = read_request(fd, replies[i].path);
+			bool expected = read_request(fd, &replies[i]);
 			if (!expected) {
+				all_expected = false;
 				(void)write(fd, bad_request, strlen(bad_request));
 			} else if (replies[i].response != NULL) {
 				(void)write(fd, replies[i].response, replies[i].response_len);
 			}
 			(void)close(fd);
 		}
-		_exit(0);
+		_exit(all_expected ? 0 : 1);
 	}
 	(void)close(listen_fd);
 }
@@ -109,6 +118,8 @@ void mock_server_stop(struct mock_server *server)
 	if (server->unix_path[0] != '\0') {
 		(void)unlink(server->unix_path);
 	}
+	assert_true(WIFEXITED(status));
+	assert_int_equal(WEXITSTATUS(status), 0);
 }
 
 uint8_t *mock_ok_response(const uint8_t *body, size_t body_len, size_t *response_len)
