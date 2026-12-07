@@ -31,8 +31,9 @@ struct scion_connectrpc_server {
 
 /*
  * Sets up a server from a URL of the form "http://<host>[:<port>][/<prefix>]" or "unix:<path>". The host is an IPv4
- * address, an IPv6 address in brackets, or a name. Returns SCION_ERR_NOT_SUPPORTED for an https URL, and
- * SCION_ERR_ADDR_INVALID for another invalid URL.
+ * address, an IPv6 address in brackets, or a name. Returns SCION_ERR_NOT_SUPPORTED for an https URL,
+ * SCION_ERR_ADDR_INVALID for another invalid URL, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no address
+ * or cannot be looked up.
  */
 int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const char *url);
 
@@ -44,7 +45,8 @@ void scion_connectrpc_server_free_members(struct scion_connectrpc_server *server
 /*
  * Parses an address of the form "<host>:<port>", where the host is an IPv4 address or an IPv6 address in brackets. If
  * names are allowed, the host may also be a name, and the port may be left out to use a default port. Returns
- * SCION_ERR_ADDR_INVALID if the address is invalid.
+ * SCION_ERR_ADDR_INVALID if the address is invalid, and SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name has no
+ * address or cannot be looked up.
  */
 int scion_connectrpc_parse_address(const char *str, size_t len, bool allow_names, uint16_t default_port,
 	struct sockaddr_storage *addr, socklen_t *addr_len);

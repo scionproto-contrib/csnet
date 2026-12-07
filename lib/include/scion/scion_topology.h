@@ -52,8 +52,9 @@ int scion_topology_from_file(struct scion_topology **topology, const char *path)
  * The host is an IPv4 address, an IPv6 address in brackets, or a name.
  * @param[in] ia The local AS, or 0 if the endhost API serves only one AS.
  * @return 0 on success, SCION_ERR_NOT_SUPPORTED for an https URL, SCION_ERR_ADDR_INVALID for another invalid URL,
- * SCION_ERR_TOPOLOGY_INVALID if the endhost API does not serve the AS, or serves several ASes and ia is 0, or another
- * negative error code on failure.
+ * SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL if the name of the host has no address, cannot be looked up (for example
+ * without a DNS server), or the endhost API cannot be reached, SCION_ERR_TOPOLOGY_INVALID if the endhost API does not
+ * serve the AS, or serves several ASes and ia is 0, or another negative error code on failure.
  *
  * @note The library does not use TLS, so the endhost API must be reached over a trusted network or a Unix socket.
  *

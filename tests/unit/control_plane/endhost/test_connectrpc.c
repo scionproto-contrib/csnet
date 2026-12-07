@@ -25,6 +25,7 @@
 #include "control_plane/endhost/connectrpc.h"
 #include "mock_server.h"
 #include "scion/scion.h"
+#include "scion/scion_topology.h"
 #include "test_connectrpc.h"
 
 #define PROCEDURE "/scion.endhost.v1.UnderlayService/ListUnderlays"
@@ -79,6 +80,19 @@ static void test_server_init_invalid_urls(void **)
 	assert_int_equal(scion_connectrpc_server_init(&server, "http://[::1"), SCION_ERR_ADDR_INVALID);
 	assert_int_equal(scion_connectrpc_server_init(&server, "http://"), SCION_ERR_ADDR_INVALID);
 	assert_int_equal(scion_connectrpc_server_init(&server, "unix:"), SCION_ERR_ADDR_INVALID);
+}
+
+// A name that cannot be looked up is a valid address of a server that cannot be reached, for now
+static void test_server_init_unknown_name(void **)
+{
+	struct scion_connectrpc_server server;
+	// The top-level domain invalid has no names, see RFC 2606
+	assert_int_equal(
+		scion_connectrpc_server_init(&server, "http://csnet.invalid:8080"), SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
+
+	struct scion_topology *topology;
+	assert_int_equal(
+		scion_topology_from_endhost_api(&topology, "http://csnet.invalid", 0), SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL);
 }
 
 // The routers of the endhost API have addresses with an IP and a port
@@ -207,6 +221,7 @@ int run_connectrpc_tests(void)
 		cmocka_unit_test(test_server_init_ipv6_default_port),
 		cmocka_unit_test(test_server_init_unix_socket),
 		cmocka_unit_test(test_server_init_invalid_urls),
+		cmocka_unit_test(test_server_init_unknown_name),
 		cmocka_unit_test(test_parse_router_addresses),
 		cmocka_unit_test(test_call_content_length),
 		cmocka_unit_test(test_call_chunked),
