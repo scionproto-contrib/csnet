@@ -299,6 +299,53 @@ static void test_fetch_up_core_and_down_segments(void **)
 	free_segment_lists(&up_list, &core_list, &down_list);
 }
 
+// A malformed segment, which a network without TRCs does not verify, is left out, and the other segments are kept
+static void test_fetch_malformed_segments(void **)
+{
+	scion_ia src = parse_ia("1-ff00:0:111");
+	scion_ia core_1 = parse_ia("1-ff00:0:110");
+	scion_ia dst = parse_ia("2-ff00:0:211");
+
+	// A well-formed up segment
+	static struct test_segment good;
+	init_segment(&good, 0x1111, core_1, src);
+
+	// An up segment whose hop field has a MAC longer than the 6 bytes of a MAC
+	static struct test_segment long_mac;
+	static uint8_t mac[64];
+	init_segment(&long_mac, 0x2222, core_1, src);
+	long_mac.hop_field.mac = (ProtobufCBinaryData){ .len = sizeof(mac), .data = mac };
+	pack_as_entry(&long_mac, core_1, src, &long_mac.hop_entry);
+
+	// An up segment whose segment information is not a protobuf message
+	static struct test_segment no_info;
+	init_segment(&no_info, 0x3333, core_1, src);
+	memset(no_info.info, 0xff, sizeof(no_info.info));
+	no_info.segment.segment_info.len = sizeof(no_info.info);
+
+	// A down segment whose AS entry has no hop field
+	static struct test_segment no_hop_field;
+	init_segment(&no_hop_field, 0x4444, core_1, dst);
+	pack_as_entry(&no_hop_field, core_1, dst, NULL);
+
+	// The good segment is between two malformed up segments
+	Proto__ControlPlane__V1__PathSegment *ups[] = { &long_mac.segment, &good.segment, &no_info.segment };
+	Proto__ControlPlane__V1__PathSegment *downs[] = { &no_hop_field.segment };
+	Scion__Endhost__V1__ListSegmentsResponse response = SCION__ENDHOST__V1__LIST_SEGMENTS_RESPONSE__INIT;
+	response.n_up_segments = 3;
+	response.up_segments = ups;
+	response.n_down_segments = 1;
+	response.down_segments = downs;
+	struct scion_path_segment_list up_list, core_list, down_list;
+	fetch_mock_segments(&response, src, dst, &up_list, &core_list, &down_list);
+
+	// Only the good segment is left
+	assert_segments(&up_list, UP_SEGMENT, 0x1111, core_1);
+	assert_int_equal(core_list.length, 0);
+	assert_int_equal(down_list.length, 0);
+	free_segment_lists(&up_list, &core_list, &down_list);
+}
+
 static void test_fetch_segments_error(void **)
 {
 	const char *error = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
@@ -414,6 +461,7 @@ int run_endhost_api_tests(void)
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_fetch_no_segments),
 		cmocka_unit_test(test_fetch_up_core_and_down_segments),
+		cmocka_unit_test(test_fetch_malformed_segments),
 		cmocka_unit_test(test_fetch_segments_error),
 		cmocka_unit_test(test_fetch_chain),
 		cmocka_unit_test(test_fetch_trc),
