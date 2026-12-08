@@ -29,6 +29,7 @@ struct mock_reply {
 	size_t request_len;
 	const uint8_t *response; // the HTTP response, NULL to close the connection without an answer
 	size_t response_len;
+	bool keep_open; // whether the server keeps the connection open after the response, until the client closes it
 };
 
 // A server in a child process that answers one connection with each reply, in order
