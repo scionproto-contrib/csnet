@@ -173,6 +173,33 @@ static bool is_valid_url_part(const char *str, size_t len, bool authority)
 	return true;
 }
 
+// Looks up all the addresses of the host of an http URL
+static int lookup_server(const char *authority, size_t authority_len, struct scion_connectrpc_server *server)
+{
+	struct addrinfo *result;
+	int ret = lookup(authority, authority_len, true, HTTP_PORT, &result);
+	if (ret != 0) {
+		return ret;
+	}
+
+	size_t n_results = 0;
+	for (const struct addrinfo *ai = result; ai != NULL; ai = ai->ai_next) {
+		n_results++;
+	}
+	server->addrs = calloc(n_results, sizeof(*server->addrs));
+	if (server->addrs == NULL) {
+		freeaddrinfo(result);
+		return SCION_ERR_MEM_ALLOC_FAIL;
+	}
+	for (const struct addrinfo *ai = result; ai != NULL; ai = ai->ai_next) {
+		struct scion_connectrpc_address *addr = &server->addrs[server->n_addrs++];
+		(void)memcpy(&addr->addr, ai->ai_addr, ai->ai_addrlen);
+		addr->addr_len = (socklen_t)ai->ai_addrlen;
+	}
+	freeaddrinfo(result);
+	return 0;
+}
+
 int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const char *url)
 {
 	assert(server);
@@ -189,13 +216,18 @@ int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const c
 	if (strncmp(url, unix_scheme, strlen(unix_scheme)) == 0) {
 #ifdef HAS_UNIX_SOCKETS
 		const char *path = url + strlen(unix_scheme);
-		struct sockaddr_un *addr = (struct sockaddr_un *)&server->addr;
-		if (*path == '\0' || strlen(path) >= sizeof(addr->sun_path)) {
+		if (*path == '\0' || strlen(path) >= sizeof(((struct sockaddr_un *)NULL)->sun_path)) {
 			return SCION_ERR_ADDR_INVALID;
 		}
+		server->addrs = calloc(1, sizeof(*server->addrs));
+		if (server->addrs == NULL) {
+			return SCION_ERR_MEM_ALLOC_FAIL;
+		}
+		server->n_addrs = 1;
+		struct sockaddr_un *addr = (struct sockaddr_un *)&server->addrs->addr;
 		addr->sun_family = AF_UNIX;
 		(void)strcpy(addr->sun_path, path);
-		server->addr_len = sizeof(*addr);
+		server->addrs->addr_len = sizeof(*addr);
 		server->host = strdup("localhost");
 		server->path_prefix = strdup("");
 #else
@@ -209,9 +241,9 @@ int scion_connectrpc_server_init(struct scion_connectrpc_server *server, const c
 			|| (slash != NULL && !is_valid_url_part(slash, strlen(slash), false))) {
 			return SCION_ERR_ADDR_INVALID;
 		}
-		int ret = scion_connectrpc_parse_address(
-			authority, authority_len, true, HTTP_PORT, &server->addr, &server->addr_len);
+		int ret = lookup_server(authority, authority_len, server);
 		if (ret != 0) {
+			scion_connectrpc_server_free_members(server);
 			return ret;
 		}
 		server->host = strndup(authority, authority_len);
@@ -239,10 +271,10 @@ void scion_connectrpc_server_free_members(struct scion_connectrpc_server *server
 	if (server == NULL) {
 		return;
 	}
+	free(server->addrs);
 	free(server->host);
 	free(server->path_prefix);
-	server->host = NULL;
-	server->path_prefix = NULL;
+	*server = (struct scion_connectrpc_server){ 0 };
 }
 
 static int send_all(int fd, const char *buf, size_t len)
@@ -412,6 +444,32 @@ static int parse_response(char *response, size_t len, char **body, size_t *body_
 	return 0;
 }
 
+// Connects to the first address of a server that accepts the connection, and returns the socket, or -1
+static int connect_to_server(const struct scion_connectrpc_server *server)
+{
+	for (size_t i = 0; i < server->n_addrs; i++) {
+		const struct scion_connectrpc_address *addr = &server->addrs[i];
+		int fd = socket(addr->addr.ss_family, SOCK_STREAM, 0);
+		if (fd < 0) {
+			continue;
+		}
+
+		struct timeval timeout = { .tv_sec = TIMEOUT_SECONDS };
+		(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+		(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+#ifdef SO_NOSIGPIPE
+		int one = 1;
+		(void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+
+		if (connect(fd, (const struct sockaddr *)&addr->addr, addr->addr_len) == 0) {
+			return fd;
+		}
+		(void)close(fd);
+	}
+	return -1;
+}
+
 int scion_connectrpc_call(const struct scion_connectrpc_server *server, const char *procedure, const uint8_t *request,
 	size_t request_len, uint8_t **response, size_t *response_len)
 {
@@ -433,23 +491,10 @@ int scion_connectrpc_call(const struct scion_connectrpc_server *server, const ch
 		header, (size_t)header_len + 1, REQUEST_HEADER, server->path_prefix, procedure, server->host, request_len);
 
 	int ret = 0;
-	int fd = socket(server->addr.ss_family, SOCK_STREAM, 0);
+	int fd = connect_to_server(server);
 	if (fd < 0) {
 		ret = SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL;
 		goto free_header;
-	}
-
-	struct timeval timeout = { .tv_sec = TIMEOUT_SECONDS };
-	(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-	(void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-#ifdef SO_NOSIGPIPE
-	int one = 1;
-	(void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-#endif
-
-	if (connect(fd, (const struct sockaddr *)&server->addr, server->addr_len) != 0) {
-		ret = SCION_ERR_CONTROL_SERVICE_CONNECT_FAIL;
-		goto close_socket;
 	}
 
 	ret = send_all(fd, header, (size_t)header_len);
