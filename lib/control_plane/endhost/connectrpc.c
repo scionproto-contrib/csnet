@@ -22,11 +22,10 @@
 #include <strings.h>
 #include <sys/time.h>
 #include <unistd.h>
-#if defined(__has_include) && __has_include(<sys/un.h>)
+// lwIP, the TCP/IP stack of ESP-IDF, has no Unix sockets
+#ifndef ESP_PLATFORM
 #include <sys/un.h>
-#ifdef AF_UNIX
 #define HAS_UNIX_SOCKETS
-#endif
 #endif
 
 #include "control_plane/endhost/connectrpc.h"
