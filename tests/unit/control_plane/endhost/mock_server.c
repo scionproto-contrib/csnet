@@ -104,6 +104,11 @@ void mock_server_start(struct mock_server *server, const struct mock_reply *repl
 			} else if (replies[i].response != NULL) {
 				(void)write(fd, replies[i].response, replies[i].response_len);
 			}
+			if (replies[i].keep_open) {
+				char buf[256];
+				while (recv(fd, buf, sizeof(buf), 0) > 0) {
+				}
+			}
 			(void)close(fd);
 		}
 		_exit(all_expected ? 0 : 1);

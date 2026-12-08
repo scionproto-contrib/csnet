@@ -193,15 +193,18 @@ static void test_parse_invalid_router_addresses(void **)
 	assert_int_equal(scion_connectrpc_server_init(&server, "http://[10.0.0.1]:80"), SCION_ERR_ADDR_INVALID);
 }
 
-// Calls the procedure on a mock server that answers with a response, and checks the result
-static void assert_call(const char *response, bool unix_socket, int expected, const char *expected_message)
+// Calls the procedure on a mock server that answers with a response, and keeps the connection open if it should, and
+// checks the result
+static void assert_call_keep_open(
+	const char *response, bool unix_socket, bool keep_open, int expected, const char *expected_message)
 {
 	const uint8_t request[] = { 0x08, 0x01 };
 	struct mock_reply reply = { .path = "/api" PROCEDURE,
 		.request = request,
 		.request_len = sizeof(request),
 		.response = (const uint8_t *)response,
-		.response_len = response == NULL ? 0 : strlen(response) };
+		.response_len = response == NULL ? 0 : strlen(response),
+		.keep_open = keep_open };
 	if (unix_socket) {
 		reply.path = PROCEDURE;
 	}
@@ -222,6 +225,11 @@ static void assert_call(const char *response, bool unix_socket, int expected, co
 		assert_memory_equal(message, expected_message, message_len);
 		free(message);
 	}
+}
+
+static void assert_call(const char *response, bool unix_socket, int expected, const char *expected_message)
+{
+	assert_call_keep_open(response, unix_socket, false, expected, expected_message);
 }
 
 static void test_call_content_length(void **)
@@ -260,6 +268,20 @@ static void test_call_invalid_responses(void **)
 		"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello", false, SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID, NULL);
 	assert_call("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nhello\r\n0\r\n\r\n", false,
 		SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID, NULL);
+}
+
+// A server that keeps the connection open after its response, which ends with its length or its last chunk
+static void test_call_connection_kept_open(void **)
+{
+	assert_call_keep_open("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", false, true, 0, "hello");
+	assert_call_keep_open("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", false, true, 0, "");
+	assert_call_keep_open(
+		"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n", false, true, 0, "hello");
+	assert_call_keep_open("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2\r\nlo\r\n0\r\n"
+						  "Trailer: 1\r\n\r\n",
+		false, true, 0, "hello");
+	assert_call_keep_open("HTTP/1.1 501 Not Implemented\r\nContent-Length: 24\r\n\r\n{\"code\":\"unimplemented\"}",
+		false, true, SCION_ERR_CONTROL_SERVICE_ERROR, NULL);
 }
 
 static void test_call_closed_without_answer(void **)
@@ -348,6 +370,7 @@ int run_connectrpc_tests(void)
 		cmocka_unit_test(test_call_unix_socket),
 		cmocka_unit_test(test_call_error_status),
 		cmocka_unit_test(test_call_invalid_responses),
+		cmocka_unit_test(test_call_connection_kept_open),
 		cmocka_unit_test(test_call_closed_without_answer),
 		cmocka_unit_test(test_call_second_address),
 		cmocka_unit_test(test_call_not_reachable),

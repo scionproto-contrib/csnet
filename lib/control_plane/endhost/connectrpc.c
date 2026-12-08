@@ -293,55 +293,6 @@ static int send_all(int fd, const char *buf, size_t len)
 	return 0;
 }
 
-// Reads until the server closes the connection. The response ends with a 0 byte after its content.
-static int receive_all(int fd, char **response, size_t *response_len)
-{
-	size_t size = INITIAL_RESPONSE_SIZE;
-	size_t len = 0;
-	char *buf = malloc(size);
-	if (buf == NULL) {
-		return SCION_ERR_MEM_ALLOC_FAIL;
-	}
-
-	for (;;) {
-		if (len + 1 == size) {
-			if (size >= MAX_RESPONSE_SIZE) {
-				free(buf);
-				return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
-			}
-			size *= 2;
-			char *bigger = realloc(buf, size);
-			if (bigger == NULL) {
-				free(buf);
-				return SCION_ERR_MEM_ALLOC_FAIL;
-			}
-			buf = bigger;
-		}
-
-		ssize_t received = recv(fd, buf + len, size - len - 1, 0);
-		if (received < 0 && errno == EINTR) {
-			continue;
-		}
-		if (received < 0) {
-			free(buf);
-			return SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL;
-		}
-		if (received == 0) {
-			break;
-		}
-		len += (size_t)received;
-	}
-
-	if (len == 0) {
-		free(buf);
-		return SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL;
-	}
-	buf[len] = '\0';
-	*response = buf;
-	*response_len = len;
-	return 0;
-}
-
 // Finds a string in a buffer
 static const char *find(const char *buf, size_t len, const char *str)
 {
@@ -354,8 +305,10 @@ static const char *find(const char *buf, size_t len, const char *str)
 	return NULL;
 }
 
-// Decodes a body with the chunked transfer coding in place, see RFC 9112, section 7.1. The body ends with a 0 byte.
-static int decode_chunked(char *body, size_t len, size_t *decoded_len)
+// Walks the chunks of a body with the chunked transfer coding, see RFC 9112, section 7.1, and decodes them in place if
+// decode is set. The body ends with a 0 byte. Returns 0 once the last chunk and the trailer section are complete, 1 if
+// more of the body is needed, or an error.
+static int walk_chunks(char *body, size_t len, bool decode, size_t *decoded_len)
 {
 	const char *end = body + len;
 	const char *read = body;
@@ -364,18 +317,30 @@ static int decode_chunked(char *body, size_t len, size_t *decoded_len)
 		char *size_end;
 		unsigned long long chunk_size = strtoull(read, &size_end, 16);
 		const char *line_end = find(size_end, (size_t)(end - size_end), "\r\n");
-		if (size_end == read || line_end == NULL) {
+		if (line_end == NULL) {
+			return 1;
+		}
+		if (size_end == read) {
 			return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
 		}
 		read = line_end + 2;
 		if (chunk_size == 0) {
+			// The trailer section ends with an empty line
+			size_t trailer_len = (size_t)(end - read);
+			if ((trailer_len < 2 || memcmp(read, "\r\n", 2) != 0) && find(read, trailer_len, "\r\n\r\n") == NULL) {
+				return 1;
+			}
 			break;
 		}
-		if (chunk_size > (unsigned long long)(end - read) || (size_t)(end - read) - chunk_size < 2
-			|| memcmp(read + chunk_size, "\r\n", 2) != 0) {
+		if (chunk_size > (unsigned long long)(end - read) || (size_t)(end - read) - chunk_size < 2) {
+			return 1;
+		}
+		if (memcmp(read + chunk_size, "\r\n", 2) != 0) {
 			return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
 		}
-		(void)memmove(write, read, (size_t)chunk_size);
+		if (decode) {
+			(void)memmove(write, read, (size_t)chunk_size);
+		}
 		write += chunk_size;
 		read += chunk_size + 2;
 	}
@@ -383,12 +348,20 @@ static int decode_chunked(char *body, size_t len, size_t *decoded_len)
 	return 0;
 }
 
-// Finds the body of an HTTP response with the status code 200, see RFC 9112
-static int parse_response(char *response, size_t len, char **body, size_t *body_len)
+// Finds the body of an HTTP response with the status code 200, see RFC 9112, in what has been received of it. The
+// response ends with a 0 byte. Returns 0 once it is complete, which it is at its Content-Length or last chunk, or else
+// when the server closes the connection, 1 if more of it is needed, or an error.
+static int parse_response(char *response, size_t len, bool closed, char **body, size_t *body_len)
 {
-	const char *version = "HTTP/1.";
 	const char *headers_end = find(response, len, "\r\n\r\n");
-	if (len < strlen("HTTP/1.1 200") || strncmp(response, version, strlen(version)) != 0 || headers_end == NULL) {
+	if (headers_end == NULL) {
+		if (!closed) {
+			return 1;
+		}
+		return len == 0 ? SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL : SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+	}
+	const char *version = "HTTP/1.";
+	if (len < strlen("HTTP/1.1 200") || strncmp(response, version, strlen(version)) != 0) {
 		return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
 	}
 
@@ -431,16 +404,72 @@ static int parse_response(char *response, size_t len, char **body, size_t *body_
 	*body = (char *)headers_end + 4;
 	size_t remaining = len - (size_t)(*body - response);
 	if (chunked) {
-		return decode_chunked(*body, remaining, body_len);
+		// The chunks are decoded once they are all there
+		int ret = walk_chunks(*body, remaining, false, body_len);
+		if (ret == 0) {
+			return walk_chunks(*body, remaining, true, body_len);
+		}
+		return ret == 1 && closed ? SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID : ret;
 	}
 	if (has_content_length) {
 		if (content_length > remaining) {
-			return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+			return closed ? SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID : 1;
 		}
 		*body_len = (size_t)content_length;
 		return 0;
 	}
+	if (!closed) {
+		return 1;
+	}
 	*body_len = remaining;
+	return 0;
+}
+
+// Receives a response until it is complete, which a server that keeps the connection open does not tell otherwise. On
+// success, returns the buffer of the response, which the caller frees, and its body in it.
+static int receive_response(int fd, char **response, char **body, size_t *body_len)
+{
+	size_t size = INITIAL_RESPONSE_SIZE;
+	size_t len = 0;
+	char *buf = malloc(size);
+	if (buf == NULL) {
+		return SCION_ERR_MEM_ALLOC_FAIL;
+	}
+
+	int ret = 1;
+	while (ret == 1) {
+		if (len + 1 == size) {
+			if (size >= MAX_RESPONSE_SIZE) {
+				ret = SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+				break;
+			}
+			size *= 2;
+			char *bigger = realloc(buf, size);
+			if (bigger == NULL) {
+				ret = SCION_ERR_MEM_ALLOC_FAIL;
+				break;
+			}
+			buf = bigger;
+		}
+
+		ssize_t received = recv(fd, buf + len, size - len - 1, 0);
+		if (received < 0 && errno == EINTR) {
+			continue;
+		}
+		if (received < 0) {
+			ret = SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL;
+			break;
+		}
+		len += (size_t)received;
+		buf[len] = '\0';
+		ret = parse_response(buf, len, received == 0, body, body_len);
+	}
+
+	if (ret != 0) {
+		free(buf);
+		return ret;
+	}
+	*response = buf;
 	return 0;
 }
 
@@ -506,17 +535,10 @@ int scion_connectrpc_call(const struct scion_connectrpc_server *server, const ch
 	}
 
 	char *buf;
-	size_t len;
-	ret = receive_all(fd, &buf, &len);
-	if (ret != 0) {
-		goto close_socket;
-	}
-
 	char *body;
 	size_t body_len;
-	ret = parse_response(buf, len, &body, &body_len);
+	ret = receive_response(fd, &buf, &body, &body_len);
 	if (ret != 0) {
-		free(buf);
 		goto close_socket;
 	}
 
