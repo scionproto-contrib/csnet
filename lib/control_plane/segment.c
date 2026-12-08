@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <assert.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -181,6 +182,299 @@ static int verify_segment(const struct scion_network *net, struct chain_cache *c
 	return ret;
 }
 
+// Converts a hop field, and fails if it is missing or its MAC does not have the length of a MAC
+static int hop_field_from_protobuf(
+	const Proto__ControlPlane__V1__HopField *pb_hop_field, struct scion_hop_field *hop_field)
+{
+	if (pb_hop_field == NULL || pb_hop_field->mac.len != sizeof(hop_field->mac)) {
+		return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+	}
+	hop_field->exp_time = (uint8_t)pb_hop_field->exp_time;
+	hop_field->cons_ingress = (uint16_t)pb_hop_field->ingress;
+	hop_field->cons_egress = (uint16_t)pb_hop_field->egress;
+	(void)memcpy(hop_field->mac, pb_hop_field->mac.data, sizeof(hop_field->mac));
+	return 0;
+}
+
+static struct scion_map *create_interface_map(struct scion_map_value_free free_value)
+{
+	return scion_map_create((struct scion_map_key_config){ .size = INTERFACE_KEY_SIZE, .serialize = NULL }, free_value);
+}
+
+// Converts the intra and inter latencies (in microseconds) of the interfaces into maps of a struct timeval
+static int latency_from_protobuf(
+	const Proto__ControlPlane__V1__LatencyInfo *pb_latency, struct scion_latency_info **out)
+{
+	struct scion_latency_info *latency = calloc(1, sizeof(*latency));
+	if (latency == NULL) {
+		return SCION_ERR_MEM_ALLOC_FAIL;
+	}
+	*out = latency;
+	latency->intra = create_interface_map(SCION_MAP_SIMPLE_FREE);
+	latency->inter = create_interface_map(SCION_MAP_SIMPLE_FREE);
+	if (latency->intra == NULL || latency->inter == NULL) {
+		return SCION_ERR_MEM_ALLOC_FAIL;
+	}
+
+	for (size_t k = 0; k < pb_latency->n_intra + pb_latency->n_inter; k++) {
+		bool intra = k < pb_latency->n_intra;
+		Proto__ControlPlane__V1__LatencyInfo__IntraEntry *intra_entry = intra ? pb_latency->intra[k] : NULL;
+		Proto__ControlPlane__V1__LatencyInfo__InterEntry *inter_entry = intra ?
+																			NULL :
+																			pb_latency->inter[k - pb_latency->n_intra];
+		uint64_t *key = intra ? &intra_entry->key : &inter_entry->key;
+		uint32_t value = intra ? intra_entry->value : inter_entry->value;
+
+		struct timeval *tv = malloc(sizeof(*tv));
+		if (tv == NULL) {
+			return SCION_ERR_MEM_ALLOC_FAIL;
+		}
+		*tv = (struct timeval){ .tv_sec = (time_t)(value / 1000000), .tv_usec = (suseconds_t)(value % 1000000) };
+		scion_map_put(intra ? latency->intra : latency->inter, key, tv);
+	}
+	return 0;
+}
+
+// Converts the intra and inter bandwidths of the interfaces into maps of a uint64_t
+static int bandwidth_from_protobuf(
+	const Proto__ControlPlane__V1__BandwidthInfo *pb_bandwidth, struct scion_bandwidth_info **out)
+{
+	struct scion_bandwidth_info *bandwidth = calloc(1, sizeof(*bandwidth));
+	if (bandwidth == NULL) {
+		return SCION_ERR_MEM_ALLOC_FAIL;
+	}
+	*out = bandwidth;
+	bandwidth->intra = create_interface_map(SCION_MAP_SIMPLE_FREE);
+	bandwidth->inter = create_interface_map(SCION_MAP_SIMPLE_FREE);
+	if (bandwidth->intra == NULL || bandwidth->inter == NULL) {
+		return SCION_ERR_MEM_ALLOC_FAIL;
+	}
+
+	for (size_t k = 0; k < pb_bandwidth->n_intra + pb_bandwidth->n_inter; k++) {
+		bool intra = k < pb_bandwidth->n_intra;
+		Proto__ControlPlane__V1__BandwidthInfo__IntraEntry *intra_entry = intra ? pb_bandwidth->intra[k] : NULL;
+		Proto__ControlPlane__V1__BandwidthInfo__InterEntry *inter_entry
+			= intra ? NULL : pb_bandwidth->inter[k - pb_bandwidth->n_intra];
+		uint64_t *key = intra ? &intra_entry->key : &inter_entry->key;
+
+		uint64_t *value = malloc(sizeof(*value));
+		if (value == NULL) {
+			return SCION_ERR_MEM_ALLOC_FAIL;
+		}
+		*value = intra ? intra_entry->value : inter_entry->value;
+		scion_map_put(intra ? bandwidth->intra : bandwidth->inter, key, value);
+	}
+	return 0;
+}
+
+// Converts the static info extension of an AS entry, which the AS entry frees also if the conversion fails
+static int static_info_from_protobuf(
+	const Proto__ControlPlane__V1__StaticInfoExtension *pb_static_info, struct scion_static_info_extension *static_info)
+{
+	if (pb_static_info->latency != NULL) {
+		int ret = latency_from_protobuf(pb_static_info->latency, &static_info->latency);
+		if (ret != 0) {
+			return ret;
+		}
+	}
+
+	if (pb_static_info->bandwidth != NULL) {
+		int ret = bandwidth_from_protobuf(pb_static_info->bandwidth, &static_info->bandwidth);
+		if (ret != 0) {
+			return ret;
+		}
+	}
+
+	if (pb_static_info->geo != NULL) {
+		static_info->geo = create_interface_map(SCION_MAP_CUSTOM_FREE(scion_geo_coordinates_free));
+		if (static_info->geo == NULL) {
+			return SCION_ERR_MEM_ALLOC_FAIL;
+		}
+		for (size_t k = 0; k < pb_static_info->n_geo; k++) {
+			const Proto__ControlPlane__V1__GeoCoordinates *pb_geo = pb_static_info->geo[k]->value;
+			if (pb_geo == NULL) {
+				continue;
+			}
+			struct scion_geo_coordinates *geo = calloc(1, sizeof(*geo));
+			if (geo == NULL) {
+				return SCION_ERR_MEM_ALLOC_FAIL;
+			}
+			geo->latitude = pb_geo->latitude;
+			geo->longitude = pb_geo->longitude;
+			if (pb_geo->address != NULL) {
+				geo->address = strdup(pb_geo->address);
+				if (geo->address == NULL) {
+					free(geo);
+					return SCION_ERR_MEM_ALLOC_FAIL;
+				}
+			}
+			scion_map_put(static_info->geo, &pb_static_info->geo[k]->key, geo);
+		}
+	}
+
+	if (pb_static_info->link_type != NULL) {
+		static_info->link_type = create_interface_map(SCION_MAP_SIMPLE_FREE);
+		if (static_info->link_type == NULL) {
+			return SCION_ERR_MEM_ALLOC_FAIL;
+		}
+		for (size_t k = 0; k < pb_static_info->n_link_type; k++) {
+			enum scion_link_type *link_type = malloc(sizeof(*link_type));
+			if (link_type == NULL) {
+				return SCION_ERR_MEM_ALLOC_FAIL;
+			}
+			*link_type = (enum scion_link_type)pb_static_info->link_type[k]->value;
+			scion_map_put(static_info->link_type, &pb_static_info->link_type[k]->key, link_type);
+		}
+	}
+
+	if (pb_static_info->internal_hops != NULL) {
+		static_info->internal_hops = create_interface_map(SCION_MAP_SIMPLE_FREE);
+		if (static_info->internal_hops == NULL) {
+			return SCION_ERR_MEM_ALLOC_FAIL;
+		}
+		for (size_t k = 0; k < pb_static_info->n_internal_hops; k++) {
+			uint32_t *internal_hops = malloc(sizeof(*internal_hops));
+			if (internal_hops == NULL) {
+				return SCION_ERR_MEM_ALLOC_FAIL;
+			}
+			*internal_hops = pb_static_info->internal_hops[k]->value;
+			scion_map_put(static_info->internal_hops, &pb_static_info->internal_hops[k]->key, internal_hops);
+		}
+	}
+
+	if (pb_static_info->note != NULL) {
+		static_info->note = strdup(pb_static_info->note);
+		if (static_info->note == NULL) {
+			return SCION_ERR_MEM_ALLOC_FAIL;
+		}
+	}
+	return 0;
+}
+
+// Converts the signed body of an AS entry, which the AS entry frees also if the conversion fails
+static int as_entry_body_from_protobuf(
+	const Proto__ControlPlane__V1__ASEntrySignedBody *pb_as_entry, struct scion_as_entry *as_entry)
+{
+	as_entry->local = pb_as_entry->isd_as;
+	as_entry->next = pb_as_entry->next_isd_as;
+	as_entry->mtu = (uint16_t)pb_as_entry->mtu;
+	if (pb_as_entry->hop_entry == NULL || pb_as_entry->n_peer_entries > UINT16_MAX) {
+		return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+	}
+	int ret = hop_field_from_protobuf(pb_as_entry->hop_entry->hop_field, &as_entry->hop_entry.hop_field);
+	if (ret != 0) {
+		return ret;
+	}
+	as_entry->hop_entry.ingress_mtu = (uint16_t)pb_as_entry->hop_entry->ingress_mtu;
+
+	if (pb_as_entry->n_peer_entries > 0) {
+		as_entry->peer_entries = calloc(pb_as_entry->n_peer_entries, sizeof(*as_entry->peer_entries));
+		if (as_entry->peer_entries == NULL) {
+			return SCION_ERR_MEM_ALLOC_FAIL;
+		}
+		as_entry->peer_entries_length = (uint16_t)pb_as_entry->n_peer_entries;
+		for (uint16_t k = 0; k < as_entry->peer_entries_length; k++) {
+			const Proto__ControlPlane__V1__PeerEntry *pb_peer = pb_as_entry->peer_entries[k];
+			struct scion_peer_entry *peer = malloc(sizeof(*peer));
+			if (peer == NULL) {
+				return SCION_ERR_MEM_ALLOC_FAIL;
+			}
+			as_entry->peer_entries[k] = peer;
+			ret = hop_field_from_protobuf(pb_peer->hop_field, &peer->hopfield);
+			if (ret != 0) {
+				return ret;
+			}
+			peer->peer = (scion_ia)pb_peer->peer_isd_as;
+			peer->peer_interface = (uint16_t)pb_peer->peer_interface;
+			peer->peer_mtu = (uint16_t)pb_peer->peer_mtu;
+		}
+	}
+
+	if (pb_as_entry->extensions != NULL && pb_as_entry->extensions->static_info != NULL) {
+		as_entry->extensions.static_info = calloc(1, sizeof(*as_entry->extensions.static_info));
+		if (as_entry->extensions.static_info == NULL) {
+			return SCION_ERR_MEM_ALLOC_FAIL;
+		}
+		return static_info_from_protobuf(pb_as_entry->extensions->static_info, as_entry->extensions.static_info);
+	}
+	return 0;
+}
+
+// Converts an AS entry, whose signed message has a header and a body
+static int as_entry_from_protobuf(const Proto__ControlPlane__V1__ASEntry *pb_as_entry, struct scion_as_entry **out)
+{
+	if (pb_as_entry->signed_ == NULL) {
+		return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+	}
+	ProtobufCBinaryData header_and_body = pb_as_entry->signed_->header_and_body;
+	Proto__Crypto__V1__HeaderAndBodyInternal *hb = proto__crypto__v1__header_and_body_internal__unpack(
+		NULL, header_and_body.len, header_and_body.data);
+	if (hb == NULL) {
+		return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+	}
+	Proto__ControlPlane__V1__ASEntrySignedBody *body = proto__control_plane__v1__asentry_signed_body__unpack(
+		NULL, hb->body.len, hb->body.data);
+	proto__crypto__v1__header_and_body_internal__free_unpacked(hb, NULL);
+	if (body == NULL) {
+		return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+	}
+
+	int ret = SCION_ERR_MEM_ALLOC_FAIL;
+	struct scion_as_entry *as_entry = calloc(1, sizeof(*as_entry));
+	if (as_entry != NULL) {
+		ret = as_entry_body_from_protobuf(body, as_entry);
+	}
+	proto__control_plane__v1__asentry_signed_body__free_unpacked(body, NULL);
+	if (ret != 0) {
+		scion_as_entry_free(as_entry);
+		return ret;
+	}
+	*out = as_entry;
+	return 0;
+}
+
+// Converts a path segment. Returns SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID if the segment is malformed.
+static int segment_from_protobuf(
+	const Proto__ControlPlane__V1__PathSegment *pb_segment, struct scion_path_segment **out)
+{
+	assert(pb_segment->n_as_entries == 0 || pb_segment->as_entries);
+
+	Proto__ControlPlane__V1__SegmentInformation *info = proto__control_plane__v1__segment_information__unpack(
+		NULL, pb_segment->segment_info.len, pb_segment->segment_info.data);
+	if (info == NULL) {
+		return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
+	}
+	struct scion_path_segment *segment = calloc(1, sizeof(*segment));
+	if (segment == NULL) {
+		proto__control_plane__v1__segment_information__free_unpacked(info, NULL);
+		return SCION_ERR_MEM_ALLOC_FAIL;
+	}
+	segment->info.timestamp = info->timestamp;
+	// Note: In the GO proto definition the segment ID is uint32. However, in the SCION dataplane specification the
+	// segment ID is only 16-bit wide. Hence, I cast it down to 16-bit here.
+	segment->info.segment_id = (uint16_t)info->segment_id;
+	proto__control_plane__v1__segment_information__free_unpacked(info, NULL);
+
+	int ret = 0;
+	if (pb_segment->n_as_entries > 0) {
+		segment->as_entries = calloc(pb_segment->n_as_entries, sizeof(*segment->as_entries));
+		if (segment->as_entries == NULL) {
+			ret = SCION_ERR_MEM_ALLOC_FAIL;
+		} else {
+			segment->as_entries_length = pb_segment->n_as_entries;
+		}
+	}
+	for (size_t j = 0; j < segment->as_entries_length && ret == 0; j++) {
+		ret = as_entry_from_protobuf(pb_segment->as_entries[j], &segment->as_entries[j]);
+	}
+	if (ret != 0) {
+		scion_path_segment_free(segment);
+		return ret;
+	}
+	*out = segment;
+	return 0;
+}
+
 int scion_path_segments_from_protobuf(const struct scion_network *net,
 	Proto__ControlPlane__V1__PathSegment *const *pb_segments, size_t n_segments,
 	struct scion_path_segment_list *result_list)
@@ -196,12 +490,19 @@ int scion_path_segments_from_protobuf(const struct scion_network *net,
 		(void)fprintf(stderr, "WARNING: the path segments are not verified, as the network has no TRCs\n");
 	}
 
+	result_list->length = 0;
+	result_list->list = NULL;
+	if (n_segments == 0) {
+		return 0;
+	}
+	result_list->list = malloc(n_segments * sizeof(*result_list->list));
+	if (result_list->list == NULL) {
+		return SCION_ERR_MEM_ALLOC_FAIL;
+	}
+
 	int ret = 0;
 	time_t now = time(NULL);
 	struct chain_cache cache = { 0 };
-
-	result_list->length = 0;
-	result_list->list = malloc(n_segments * sizeof(*result_list->list));
 	for (size_t i = 0; i < n_segments; i++) {
 		Proto__ControlPlane__V1__PathSegment *curr_pb_seg = pb_segments[i];
 
@@ -218,190 +519,25 @@ int scion_path_segments_from_protobuf(const struct scion_network *net,
 			}
 		}
 
-		struct scion_path_segment *pathseg = malloc(sizeof(*pathseg));
-		result_list->list[result_list->length++] = pathseg;
-
-		// SegmentInfo
-		Proto__ControlPlane__V1__SegmentInformation *info = proto__control_plane__v1__segment_information__unpack(
-			NULL, curr_pb_seg->segment_info.len, curr_pb_seg->segment_info.data);
-		pathseg->info.timestamp = info->timestamp;
-		// Note: In the GO proto definition the segment ID is uint32. However, in the SCION dataplane specification the
-		// segment ID is only 16-bit wide. Hence, I cast it down to 16-bit here.
-		pathseg->info.segment_id = (uint16_t)info->segment_id;
-		proto__control_plane__v1__segment_information__free_unpacked(info, NULL);
-
-		// ASEntries
-		pathseg->as_entries_length = curr_pb_seg->n_as_entries;
-		pathseg->as_entries = malloc(pathseg->as_entries_length * sizeof(*pathseg->as_entries));
-
-		assert(curr_pb_seg->n_as_entries == 0 || curr_pb_seg->as_entries);
-
-		for (size_t j = 0; j < pathseg->as_entries_length; j++) {
-			Proto__ControlPlane__V1__ASEntry *curr_pb_as_entry = curr_pb_seg->as_entries[j];
-			ProtobufCBinaryData raw_signed_header_body = curr_pb_as_entry->signed_->header_and_body;
-
-			Proto__Crypto__V1__HeaderAndBodyInternal *hb = proto__crypto__v1__header_and_body_internal__unpack(
-				NULL, raw_signed_header_body.len, raw_signed_header_body.data);
-			Proto__ControlPlane__V1__ASEntrySignedBody *pb_as_entry
-				= proto__control_plane__v1__asentry_signed_body__unpack(NULL, hb->body.len, hb->body.data);
-
-			struct scion_as_entry *curr_as_entry = calloc(1, sizeof(*curr_as_entry));
-			pathseg->as_entries[j] = curr_as_entry;
-			// local IA
-			curr_as_entry->local = pb_as_entry->isd_as;
-			// next IA
-			curr_as_entry->next = pb_as_entry->next_isd_as;
-			// HopEntry
-			curr_as_entry->hop_entry.hop_field.exp_time = (uint8_t)pb_as_entry->hop_entry->hop_field->exp_time;
-			curr_as_entry->hop_entry.hop_field.cons_ingress = (uint16_t)pb_as_entry->hop_entry->hop_field->ingress;
-			curr_as_entry->hop_entry.hop_field.cons_egress = (uint16_t)pb_as_entry->hop_entry->hop_field->egress;
-			(void)memcpy(curr_as_entry->hop_entry.hop_field.mac, pb_as_entry->hop_entry->hop_field->mac.data,
-				pb_as_entry->hop_entry->hop_field->mac.len);
-			curr_as_entry->hop_entry.ingress_mtu = (uint16_t)pb_as_entry->hop_entry->ingress_mtu;
-			// Peer Entries
-			if (pb_as_entry->n_peer_entries > 0) {
-				curr_as_entry->peer_entries_length = (uint16_t)pb_as_entry->n_peer_entries;
-				curr_as_entry->peer_entries = malloc(
-					curr_as_entry->peer_entries_length * sizeof(*curr_as_entry->peer_entries));
-				for (uint16_t k = 0; k < curr_as_entry->peer_entries_length; k++) {
-					struct scion_peer_entry *curr_peer = malloc(sizeof(*curr_peer));
-					curr_as_entry->peer_entries[k] = curr_peer;
-					curr_peer->hopfield.exp_time = (uint8_t)pb_as_entry->peer_entries[k]->hop_field->exp_time;
-					curr_peer->hopfield.cons_ingress = (uint16_t)pb_as_entry->peer_entries[k]->hop_field->ingress;
-					curr_peer->hopfield.cons_egress = (uint16_t)pb_as_entry->peer_entries[k]->hop_field->egress;
-					(void)memcpy(curr_peer->hopfield.mac, pb_as_entry->peer_entries[k]->hop_field->mac.data,
-						pb_as_entry->peer_entries[k]->hop_field->mac.len);
-					curr_peer->peer = (scion_ia)pb_as_entry->peer_entries[k]->peer_isd_as;
-					curr_peer->peer_interface = (uint16_t)pb_as_entry->peer_entries[k]->peer_interface;
-					curr_peer->peer_mtu = (uint16_t)pb_as_entry->peer_entries[k]->peer_mtu;
-				}
-			} else {
-				curr_as_entry->peer_entries_length = 0;
-				curr_as_entry->peer_entries = NULL;
-			}
-			// MTU
-			curr_as_entry->mtu = (uint16_t)pb_as_entry->mtu;
-
-			if (pb_as_entry->extensions != NULL) {
-				Proto__ControlPlane__V1__StaticInfoExtension *pb_static_info = pb_as_entry->extensions->static_info;
-
-				if (pb_static_info != NULL) {
-					curr_as_entry->extensions.static_info = calloc(1, sizeof(*curr_as_entry->extensions.static_info));
-
-					if (pb_static_info->latency != NULL) {
-						struct scion_map *intra_latency = scion_map_create(
-							(struct scion_map_key_config){ .size = INTERFACE_KEY_SIZE, .serialize = NULL },
-							SCION_MAP_SIMPLE_FREE);
-						for (size_t k = 0; k < pb_static_info->latency->n_intra; k++) {
-							struct timeval *latency = malloc(sizeof(*latency));
-							time_t seconds = pb_static_info->latency->intra[k]->value / 1000000;
-							suseconds_t microseconds = pb_static_info->latency->intra[k]->value % 1000000;
-							*latency = (struct timeval){ .tv_sec = seconds, .tv_usec = microseconds };
-							scion_map_put(intra_latency, &pb_static_info->latency->intra[k]->key, latency);
-						}
-
-						struct scion_map *inter_latency = scion_map_create(
-							(struct scion_map_key_config){ .size = INTERFACE_KEY_SIZE, .serialize = NULL },
-							SCION_MAP_SIMPLE_FREE);
-
-						for (size_t k = 0; k < pb_static_info->latency->n_inter; k++) {
-							struct timeval *latency = malloc(sizeof(*latency));
-							time_t seconds = pb_static_info->latency->inter[k]->value / 1000000;
-							suseconds_t microseconds = pb_static_info->latency->inter[k]->value % 1000000;
-							*latency = (struct timeval){ .tv_sec = seconds, .tv_usec = microseconds };
-							scion_map_put(inter_latency, &pb_static_info->latency->inter[k]->key, latency);
-						}
-
-						curr_as_entry->extensions.static_info->latency = malloc(
-							sizeof(*curr_as_entry->extensions.static_info->latency));
-						curr_as_entry->extensions.static_info->latency->intra = intra_latency;
-						curr_as_entry->extensions.static_info->latency->inter = inter_latency;
-					}
-
-					if (pb_static_info->bandwidth != NULL) {
-						struct scion_map *intra_bandwidth = scion_map_create(
-							(struct scion_map_key_config){ .size = INTERFACE_KEY_SIZE, .serialize = NULL },
-							SCION_MAP_SIMPLE_FREE);
-						for (size_t k = 0; k < pb_static_info->bandwidth->n_intra; k++) {
-							uint64_t *bandwidth = malloc(sizeof(*bandwidth));
-							*bandwidth = pb_static_info->bandwidth->intra[k]->value;
-							scion_map_put(intra_bandwidth, &pb_static_info->bandwidth->intra[k]->key, bandwidth);
-						}
-
-						struct scion_map *inter_bandwidth = scion_map_create(
-							(struct scion_map_key_config){ .size = INTERFACE_KEY_SIZE, .serialize = NULL },
-							SCION_MAP_SIMPLE_FREE);
-
-						for (size_t k = 0; k < pb_static_info->bandwidth->n_inter; k++) {
-							uint64_t *bandwidth = malloc(sizeof(*bandwidth));
-							*bandwidth = pb_static_info->bandwidth->inter[k]->value;
-							scion_map_put(inter_bandwidth, &pb_static_info->bandwidth->inter[k]->key, bandwidth);
-						}
-
-						curr_as_entry->extensions.static_info->bandwidth = malloc(
-							sizeof(*curr_as_entry->extensions.static_info->bandwidth));
-						curr_as_entry->extensions.static_info->bandwidth->intra = intra_bandwidth;
-						curr_as_entry->extensions.static_info->bandwidth->inter = inter_bandwidth;
-					}
-
-					if (pb_static_info->geo != NULL) {
-						struct scion_map *geo = scion_map_create(
-							(struct scion_map_key_config){ .size = INTERFACE_KEY_SIZE, .serialize = NULL },
-							SCION_MAP_CUSTOM_FREE(scion_geo_coordinates_free));
-						for (size_t k = 0; k < pb_static_info->n_geo; k++) {
-							struct scion_geo_coordinates *curr_geo = malloc(sizeof(*curr_geo));
-							curr_geo->latitude = pb_static_info->geo[k]->value->latitude;
-							curr_geo->longitude = pb_static_info->geo[k]->value->longitude;
-
-							char *address = pb_static_info->geo[k]->value->address;
-							curr_geo->address = address == NULL ? NULL : strdup(address);
-
-							scion_map_put(geo, &pb_static_info->geo[k]->key, curr_geo);
-						}
-
-						curr_as_entry->extensions.static_info->geo = geo;
-					}
-
-					if (pb_static_info->link_type != NULL) {
-						struct scion_map *link_type = scion_map_create(
-							(struct scion_map_key_config){ .size = INTERFACE_KEY_SIZE, .serialize = NULL },
-							SCION_MAP_SIMPLE_FREE);
-						for (size_t k = 0; k < pb_static_info->n_link_type; k++) {
-							enum scion_link_type *curr_link_type = malloc(sizeof(*curr_link_type));
-							*curr_link_type = (enum scion_link_type)pb_static_info->link_type[k]->value;
-
-							scion_map_put(link_type, &pb_static_info->link_type[k]->key, curr_link_type);
-						}
-
-						curr_as_entry->extensions.static_info->link_type = link_type;
-					}
-
-					if (pb_static_info->internal_hops != NULL) {
-						struct scion_map *internal_hops = scion_map_create(
-							(struct scion_map_key_config){ .size = INTERFACE_KEY_SIZE, .serialize = NULL },
-							SCION_MAP_SIMPLE_FREE);
-						for (size_t k = 0; k < pb_static_info->n_internal_hops; k++) {
-							uint32_t *curr_internal_hops = malloc(sizeof(*curr_internal_hops));
-							*curr_internal_hops = pb_static_info->internal_hops[k]->value;
-
-							scion_map_put(internal_hops, &pb_static_info->internal_hops[k]->key, curr_internal_hops);
-						}
-
-						curr_as_entry->extensions.static_info->internal_hops = internal_hops;
-					}
-
-					if (pb_static_info->note != NULL) {
-						curr_as_entry->extensions.static_info->note = strdup(pb_static_info->note);
-					}
-				}
-			}
-
-			proto__crypto__v1__header_and_body_internal__free_unpacked(hb, NULL);
-			proto__control_plane__v1__asentry_signed_body__free_unpacked(pb_as_entry, NULL);
+		// A malformed segment, which a network without TRCs does not verify, is left out
+		struct scion_path_segment *pathseg = NULL;
+		ret = segment_from_protobuf(curr_pb_seg, &pathseg);
+		if (ret == SCION_ERR_MEM_ALLOC_FAIL) {
+			break;
 		}
+		if (ret != 0) {
+			ret = 0;
+			continue;
+		}
+		result_list->list[result_list->length++] = pathseg;
 	}
 
 	chain_cache_free_members(&cache);
+	if (ret != 0) {
+		scion_free_pathseglist_internal(result_list);
+		result_list->list = NULL;
+		result_list->length = 0;
+	}
 	return ret;
 }
 
