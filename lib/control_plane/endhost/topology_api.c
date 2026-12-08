@@ -149,7 +149,7 @@ static int fetch_topology(const struct scion_connectrpc_server *server, scion_ia
 		return SCION_ERR_CONTROL_SERVICE_RESPONSE_INVALID;
 	}
 
-	ret = topology_from_underlays(response, ia, server->addr.ss_family, topology);
+	ret = topology_from_underlays(response, ia, server->addrs[0].addr.ss_family, topology);
 	scion__endhost__v1__list_underlays_response__free_unpacked(response, NULL);
 	return ret;
 }

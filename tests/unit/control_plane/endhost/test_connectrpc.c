@@ -35,7 +35,8 @@ static void test_server_init_ipv4_with_prefix(void **)
 	struct scion_connectrpc_server server;
 	assert_int_equal(scion_connectrpc_server_init(&server, "http://10.0.0.1:8080/endhost/"), 0);
 
-	const struct sockaddr_in *addr = (const struct sockaddr_in *)&server.addr;
+	assert_int_equal(server.n_addrs, 1);
+	const struct sockaddr_in *addr = (const struct sockaddr_in *)&server.addrs[0].addr;
 	assert_int_equal(addr->sin_family, AF_INET);
 	assert_int_equal(ntohs(addr->sin_port), 8080);
 	assert_int_equal(addr->sin_addr.s_addr, htonl(0x0a000001));
@@ -50,7 +51,8 @@ static void test_server_init_ipv6_default_port(void **)
 	struct scion_connectrpc_server server;
 	assert_int_equal(scion_connectrpc_server_init(&server, "http://[::1]"), 0);
 
-	const struct sockaddr_in6 *addr = (const struct sockaddr_in6 *)&server.addr;
+	assert_int_equal(server.n_addrs, 1);
+	const struct sockaddr_in6 *addr = (const struct sockaddr_in6 *)&server.addrs[0].addr;
 	assert_int_equal(addr->sin6_family, AF_INET6);
 	assert_int_equal(ntohs(addr->sin6_port), 80);
 	assert_string_equal(server.host, "[::1]");
@@ -64,7 +66,8 @@ static void test_server_init_unix_socket(void **)
 	struct scion_connectrpc_server server;
 	assert_int_equal(scion_connectrpc_server_init(&server, "unix:/run/scion/endhost.sock"), 0);
 
-	const struct sockaddr_un *addr = (const struct sockaddr_un *)&server.addr;
+	assert_int_equal(server.n_addrs, 1);
+	const struct sockaddr_un *addr = (const struct sockaddr_un *)&server.addrs[0].addr;
 	assert_int_equal(addr->sun_family, AF_UNIX);
 	assert_string_equal(addr->sun_path, "/run/scion/endhost.sock");
 
@@ -264,16 +267,59 @@ static void test_call_closed_without_answer(void **)
 	assert_call(NULL, false, SCION_ERR_CONTROL_SERVICE_REQUEST_FAIL, NULL);
 }
 
-static void test_call_not_reachable(void **)
+// Returns an address of the loopback interface where nothing listens, as the listening socket is closed
+static struct sockaddr_in closed_address(void)
 {
-	// Nothing listens on the port after the listening socket is closed
 	struct sockaddr_in addr = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
 	int fd = socket(AF_INET, SOCK_STREAM, 0);
 	assert_int_equal(bind(fd, (struct sockaddr *)&addr, sizeof(addr)), 0);
 	socklen_t addr_len = sizeof(addr);
 	assert_int_equal(getsockname(fd, (struct sockaddr *)&addr, &addr_len), 0);
 	close(fd);
+	return addr;
+}
 
+// A host with several addresses, of which the first one does not accept connections
+static void test_call_second_address(void **)
+{
+	// A mock server that answers one call
+	const char *response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+	struct mock_reply reply = {
+		.path = "/api" PROCEDURE, .response = (const uint8_t *)response, .response_len = strlen(response)
+	};
+	struct mock_server mock;
+	mock_server_start(&mock, &reply, 1, false);
+
+	// The URL of the mock server has one address, which comes second, after an address where nothing listens
+	struct scion_connectrpc_server server;
+	assert_int_equal(scion_connectrpc_server_init(&server, mock.url), 0);
+	assert_int_equal(server.n_addrs, 1);
+	struct scion_connectrpc_address *addrs = calloc(2, sizeof(*addrs));
+	assert_non_null(addrs);
+	struct sockaddr_in closed = closed_address();
+	(void)memcpy(&addrs[0].addr, &closed, sizeof(closed));
+	addrs[0].addr_len = sizeof(closed);
+	addrs[1] = server.addrs[0];
+	free(server.addrs);
+	server.addrs = addrs;
+	server.n_addrs = 2;
+
+	// The call cannot connect to the first address, and gets its response from the second one
+	uint8_t *message;
+	size_t message_len;
+	int ret = scion_connectrpc_call(&server, PROCEDURE, NULL, 0, &message, &message_len);
+	scion_connectrpc_server_free_members(&server);
+	mock_server_stop(&mock);
+
+	assert_int_equal(ret, 0);
+	assert_int_equal(message_len, 5);
+	assert_memory_equal(message, "hello", 5);
+	free(message);
+}
+
+static void test_call_not_reachable(void **)
+{
+	struct sockaddr_in addr = closed_address();
 	char url[64];
 	(void)snprintf(url, sizeof(url), "http://127.0.0.1:%u", ntohs(addr.sin_port));
 	struct scion_connectrpc_server server;
@@ -303,6 +349,7 @@ int run_connectrpc_tests(void)
 		cmocka_unit_test(test_call_error_status),
 		cmocka_unit_test(test_call_invalid_responses),
 		cmocka_unit_test(test_call_closed_without_answer),
+		cmocka_unit_test(test_call_second_address),
 		cmocka_unit_test(test_call_not_reachable),
 	};
 
