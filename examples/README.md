@@ -26,7 +26,8 @@ The following examples are available:
   [docs/quic.md](../docs/quic.md)): sends a message on a QUIC stream and prints the answer. Requires `-DBUILD_QUIC=ON`
   and a running `scripts/run-quic-server.sh`. Also runs on the ESP32 (see [esp32/README.md](../esp32/README.md)).
 
-- `scmp_error.c`: Shows how to catch and decode SCMP errors when sending packets. Requires a running `scmp_error_generator.c`.
+- `scmp_error.c`: Shows how to catch and decode SCMP errors when sending packets. Run `scmp_error_example --server` in
+  one terminal, which answers every packet with an SCMP error, and then `scmp_error_example` in another.
 
 - `policy.c`: Shows how to use a custom path policy. Requires a running `scripts/run-testserver.sh`.
 
