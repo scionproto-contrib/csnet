@@ -56,9 +56,8 @@ if (SCION_QUIC_TLS STREQUAL "picotls")
 
     FetchContent_Declare(picotls_src
             GIT_REPOSITORY https://github.com/h2o/picotls.git
-            GIT_TAG 0729692aa977ad8bfcca21884915cb3d22a1d285 # no releases, pinned commit (2026-11-04)
-            # picotls passes SIZE_MAX as AEAD output size, which fails with mbedTLS >= 3.6 (to be sent upstream)
-            PATCH_COMMAND sh -c "git apply --reverse --check ${CMAKE_CURRENT_SOURCE_DIR}/patches/picotls-mbedtls-aead-output-size.patch 2>/dev/null || git apply ${CMAKE_CURRENT_SOURCE_DIR}/patches/picotls-mbedtls-aead-output-size.patch"
+            GIT_TAG f8fc50f5fa92104ce2fef9ceafd9f07717d99f62 # no releases, pinned commit (2026-12-09)
+            GIT_SUBMODULES "" # mlkem-native, not used
             SOURCE_SUBDIR no-cmake)
     FetchContent_MakeAvailable(picotls_src)
     set(PICOTLS_SOURCES ${picotls_src_SOURCE_DIR}/lib/picotls.c ${picotls_src_SOURCE_DIR}/lib/hpke.c
