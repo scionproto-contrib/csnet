@@ -89,14 +89,12 @@ Not yet: a server side (listener), several streams, connection migration on path
 | Server verification | `lib/quic/tls_picotls.c`: chain and name with `mbedtls_x509_crt_verify()`, CertificateVerify with `mbedtls_pk_verify_ext()` (ECDSA P-256/P-384, RSA-PSS) | OpenSSL |
 | Status | maintained | based on OpenSSL 1.1.1, which is end of life since 2023 (ngtcp2 also supports the QUIC API of OpenSSL >= 3.5, backend `ossl`) |
 
-Three small adaptations make picotls work with mbedTLS 4 and ngtcp2, all in `lib/quic`:
+Two small adaptations make picotls work with mbedTLS 4 and ngtcp2, all in `lib/quic`:
 
 - `compat/picotls/openssl.h`: ngtcp2's picotls crypto backend is written for picotls' OpenSSL binding; this header maps
   its symbols to the mbedTLS binding.
 - `compat/mbedtls4`: mbedTLS 4 moved `mbedtls/chacha20.h` (private now) and removed `mbedtls/ecdh.h`, which
   picotls' mbedTLS binding includes.
-- `patches/picotls-mbedtls-aead-output-size.patch`: picotls passes `SIZE_MAX` as AEAD output size, which fails with
-  mbedTLS >= 3.6 (`PSA_ERROR_INSUFFICIENT_MEMORY`, PSA copies the caller's buffers). To be sent upstream.
 
 Unit tests (`tests/unit/quic`, no SCION network needed): an in-process QUIC server on a SCION socket in the local
 AS, with the same TLS library, and the test certificates in `tests/unit/quic/testdata` (valid until 2126, regenerated with `generate.sh` there):
