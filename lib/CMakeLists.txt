@@ -92,9 +92,9 @@ add_library(scion STATIC
         control_plane/control_service/control_service.c
         control_plane/control_service/http2_rpc.c
         control_plane/control_service/topology_file.c
-        control_plane/endhost/connectrpc.c
-        control_plane/endhost/endhost_api.c
-        control_plane/endhost/topology_api.c
+        control_plane/endhost_api/connectrpc.c
+        control_plane/endhost_api/endhost_api.c
+        control_plane/endhost_api/topology_api.c
         control_plane/graph.c
         control_plane/segment.c
         control_plane/topology.c

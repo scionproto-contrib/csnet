@@ -21,7 +21,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include "control_plane/endhost/connectrpc.h"
+#include "control_plane/endhost_api/connectrpc.h"
 #include "mock_server.h"
 #include "scion/scion.h"
 #include "scion/scion_topology.h"

@@ -22,9 +22,9 @@ set(SOURCES
         ${LIB}/control_plane/control_service/control_service.c
         ${LIB}/control_plane/control_service/http2_rpc.c
         ${LIB}/control_plane/control_service/topology_file.c
-        ${LIB}/control_plane/endhost/connectrpc.c
-        ${LIB}/control_plane/endhost/endhost_api.c
-        ${LIB}/control_plane/endhost/topology_api.c
+        ${LIB}/control_plane/endhost_api/connectrpc.c
+        ${LIB}/control_plane/endhost_api/endhost_api.c
+        ${LIB}/control_plane/endhost_api/topology_api.c
         ${LIB}/control_plane/segment.c
         ${LIB}/control_plane/pki/cert.c
         ${LIB}/control_plane/pki/cert_chain.c

@@ -33,7 +33,7 @@
 #include "sdkconfig.h"
 #endif
 
-#include "control_plane/endhost/connectrpc.h"
+#include "control_plane/endhost_api/connectrpc.h"
 #include "scion/scion.h"
 
 #define HTTP_PORT 80

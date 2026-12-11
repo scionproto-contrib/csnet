@@ -17,7 +17,7 @@
 #include <string.h>
 
 #include "control_plane/control_plane.h"
-#include "control_plane/endhost/connectrpc.h"
+#include "control_plane/endhost_api/connectrpc.h"
 #include "control_plane/topology.h"
 #include "proto/endhost/v1/underlay.pb-c.h"
 #include "util/list.h"
