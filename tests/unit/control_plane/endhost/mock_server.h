@@ -61,4 +61,4 @@ uint8_t *mock_ok_response(const uint8_t *body, size_t body_len, size_t *response
 
 // Returns the HTTP response of ListUnderlays with the routers of 1-ff00:0:111, and of 1-ff00:0:112 if it is a local AS
 // too, which the caller frees
-uint8_t *mock_underlays_response(bool two_local_ases, size_t *len);
+uint8_t *mock_underlays_response(size_t n_local_ases, size_t *len);
