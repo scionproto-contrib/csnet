@@ -18,7 +18,7 @@
 #include <sys/socket.h>
 
 #include "common/isd_as.h"
-#include "control_plane/endhost/connectrpc.h"
+#include "control_plane/endhost_api/connectrpc.h"
 #include "data_plane/path.h"
 #include "scion/scion.h"
 #include "scion/scion_topology.h"

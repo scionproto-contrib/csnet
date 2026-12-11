@@ -16,7 +16,7 @@
 #include <stdlib.h>
 
 #include "control_plane/control_plane.h"
-#include "control_plane/endhost/connectrpc.h"
+#include "control_plane/endhost_api/connectrpc.h"
 #include "control_plane/network.h"
 #include "control_plane/network_trcs.h"
 #include "proto/endhost/v1/path.pb-c.h"

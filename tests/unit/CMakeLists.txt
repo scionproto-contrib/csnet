@@ -20,10 +20,10 @@ add_executable(unit_tests
         control_plane/control_service/mock_control_service.c
         control_plane/control_service/test_control_service.c
         control_plane/control_service/test_topology_file.c
-        control_plane/endhost/mock_server.c
-        control_plane/endhost/test_connectrpc.c
-        control_plane/endhost/test_endhost_api.c
-        control_plane/endhost/test_topology_api.c
+        control_plane/endhost_api/mock_server.c
+        control_plane/endhost_api/test_connectrpc.c
+        control_plane/endhost_api/test_endhost_api.c
+        control_plane/endhost_api/test_topology_api.c
         control_plane/test_cert_chain.c
         control_plane/test_graph.c
         control_plane/test_network_trcs.c

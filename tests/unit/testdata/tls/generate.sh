@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Generates the certificates of the TLS tests: the QUIC tests (tests/unit/quic) and the https mock server of the
-# endhost API tests (tests/unit/control_plane/endhost).
+# endhost API tests (tests/unit/control_plane/endhost_api).
 #
 # Files (all keys EC P-256, signatures ECDSA with SHA-256, valid for 100 years):
 #   ca.pem          self-signed test CA "csnet test CA"; the client trusts it in the verification tests
