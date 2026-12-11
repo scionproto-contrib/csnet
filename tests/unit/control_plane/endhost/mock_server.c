@@ -250,7 +250,7 @@ uint8_t *mock_ok_response(const uint8_t *body, size_t body_len, size_t *response
 	return response;
 }
 
-uint8_t *mock_underlays_response(bool two_local_ases, size_t *len)
+uint8_t *mock_underlays_response(size_t n_local_ases, size_t *len)
 {
 	scion_ia ia_111;
 	scion_ia ia_112;
@@ -283,7 +283,7 @@ uint8_t *mock_underlays_response(bool two_local_ases, size_t *len)
 	Scion__Endhost__V1__UdpUnderlay udp = SCION__ENDHOST__V1__UDP_UNDERLAY__INIT;
 	udp.n_routers = 2;
 	udp.routers = routers;
-	udp.n_local_ases = two_local_ases ? 2 : 1;
+	udp.n_local_ases = n_local_ases;
 	udp.local_ases = local_ases;
 
 	Scion__Endhost__V1__ListUnderlaysResponse response = SCION__ENDHOST__V1__LIST_UNDERLAYS_RESPONSE__INIT;

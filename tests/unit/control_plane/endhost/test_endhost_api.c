@@ -125,7 +125,7 @@ static void create_network_tls(const struct mock_reply *replies, size_t n_replie
 	uint8_t request_buf[MAX_REQUEST_SIZE];
 	struct mock_reply all_replies[4] = { { .path = LIST_UNDERLAYS_PATH } };
 	expect_request(&all_replies[0], &request.base, request_buf);
-	all_replies[0].response = mock_underlays_response(false, &all_replies[0].response_len);
+	all_replies[0].response = mock_underlays_response(1, &all_replies[0].response_len);
 	memcpy(&all_replies[1], replies, n_replies * sizeof(*replies));
 	if (tls) {
 		mock_server_start_tls(mock, all_replies, 1 + n_replies, "server.pem");
