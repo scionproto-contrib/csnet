@@ -15,8 +15,9 @@
 #pragma once
 
 #include <scion/scion_quic.h>
+#include <scion/scion_topology.h>
 
 // Connects to the server (REMOTE_AS, REMOTE_HOST, REMOTE_PORT), sends MESSAGE, finishes the stream and prints the
-// answer. The ALPN is set from ALPN, the rest of config (CA, server name, local address, debug) is used as given.
-// Returns 0 if the server answered.
-int simple_quic_client(const char *topology_path, const struct scion_quic_config *config);
+// answer over the network of topology, which stays with the caller. The ALPN is set from ALPN, the rest of config (CA,
+// server name, local address, debug) is used as given. Returns 0 if the server answered.
+int simple_quic_client(const struct scion_topology *topology, const struct scion_quic_config *config);

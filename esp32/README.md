@@ -34,10 +34,9 @@ To connect the ESP32 to the SCION network running locally on your machine, follo
 
 ## The API of the Control Plane
 
-The example uses the control service with the topology file of the SPIFFS partition. To use the endhost API instead,
+The examples use the control service with the topology file of the SPIFFS partition. To use the endhost API instead,
 enable it in `idf.py menuconfig` under csnet example and set its URL. The firmware then contains only the endhost API.
 An https URL verifies the endhost API with the certificate bundle of ESP-IDF (`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`).
-The QUIC example reads the topology file.
 
 ## Running the Example
 

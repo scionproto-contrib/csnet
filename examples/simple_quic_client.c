@@ -55,26 +55,6 @@ static uint64_t timestamp(void)
 	return (uint64_t)tp.tv_sec * 1000 + (uint64_t)tp.tv_nsec / 1000000;
 }
 
-static int create_network(const char *topology_path, struct scion_network **network, struct scion_topology **topology)
-{
-	int ret = scion_topology_from_file(topology, topology_path);
-	if (ret != 0) {
-		return ret;
-	}
-
-	ret = scion_network(network, *topology);
-	if (ret != 0) {
-		goto cleanup_topology;
-	}
-
-	return 0;
-
-cleanup_topology:
-	scion_topology_free(*topology);
-
-	return ret;
-}
-
 static void create_addr(struct sockaddr *addr, socklen_t *paddrlen, const char *host, uint16_t port)
 {
 	if (REMOTE_AF == SCION_AF_INET) {
@@ -107,13 +87,12 @@ static int connect_conn(struct scion_quic_conn **conn, struct scion_network *net
 }
 
 struct client {
-	struct scion_topology *topology;
 	struct scion_network *network;
 	struct scion_quic_conn *conn;
 	uint64_t start;
 };
 
-static int client_init(struct client *c, const char *topology_path, const struct scion_quic_config *config)
+static int client_init(struct client *c, const struct scion_topology *topology, const struct scion_quic_config *config)
 {
 	int ret;
 
@@ -125,9 +104,9 @@ static int client_init(struct client *c, const char *topology_path, const struct
 	memset(&remote_addr, 0, sizeof(remote_addr));
 	quic_config.alpn = ALPN;
 
-	ret = create_network(topology_path, &c->network, &c->topology);
+	ret = scion_network(&c->network, topology);
 	if (ret != 0) {
-		printf("create_network: could not create network (code: %d)\n", ret);
+		printf("scion_network: could not create network (code: %d)\n", ret);
 		goto error;
 	}
 
@@ -161,7 +140,6 @@ cleanup_conn:
 
 cleanup_network:
 	scion_network_free(c->network);
-	scion_topology_free(c->topology);
 
 error:
 	return ret;
@@ -220,14 +198,13 @@ static void client_free(struct client *c)
 {
 	scion_quic_close(c->conn);
 	scion_network_free(c->network);
-	scion_topology_free(c->topology);
 }
 
-int simple_quic_client(const char *topology_path, const struct scion_quic_config *config)
+int simple_quic_client(const struct scion_topology *topology, const struct scion_quic_config *config)
 {
 	struct client c;
 
-	int ret = client_init(&c, topology_path, config);
+	int ret = client_init(&c, topology, config);
 	if (ret != 0) {
 		return ret;
 	}
@@ -265,15 +242,19 @@ static char *read_file(const char *path, size_t *len)
 
 int main(int argc, char **argv)
 {
-	const char *topology_path = SCION_TOPO_PATH;
+	const char *topology_path = NULL;
+	const char *endhost_api_url = NULL;
 	struct scion_quic_config config = { 0 };
 	char *ca = NULL;
 	int opt;
 
-	while ((opt = getopt(argc, argv, "t:c:s:d")) != -1) {
+	while ((opt = getopt(argc, argv, "t:e:c:s:d")) != -1) {
 		switch (opt) {
 		case 't': // topology.json of the local AS
 			topology_path = optarg;
+			break;
+		case 'e': // URL of the endhost API of the local AS, instead of the topology file
+			endhost_api_url = optarg;
 			break;
 		case 'c': // verify the server with these CA certificates (PEM)
 			ca = read_file(optarg, &config.ca_pem_len);
@@ -290,18 +271,34 @@ int main(int argc, char **argv)
 			config.debug = true;
 			break;
 		default:
-			fprintf(stderr, "Usage: %s [-t topology.json] [-c ca.pem] [-s server_name] [-d]\n", argv[0]);
+			fprintf(stderr, "Usage: %s [-t topology.json | -e url] [-c ca.pem] [-s server_name] [-d]\n", argv[0]);
 			exit(EXIT_FAILURE);
 		}
 	}
 
-	if (simple_quic_client(topology_path, &config) != 0) {
+	if (topology_path != NULL && endhost_api_url != NULL) {
+		fprintf(stderr, "-t and -e cannot be used together\n");
+		exit(EXIT_FAILURE);
+	}
+
+	struct scion_topology *topology;
+	int ret;
+	if (endhost_api_url != NULL) {
+		ret = scion_topology_from_endhost_api(&topology, endhost_api_url, 0);
+	} else {
+		ret = scion_topology_from_file(&topology, topology_path != NULL ? topology_path : SCION_TOPO_PATH);
+	}
+	if (ret != 0) {
+		fprintf(stderr, "could not create topology (code: %d)\n", ret);
 		free(ca);
 		exit(EXIT_FAILURE);
 	}
 
+	ret = simple_quic_client(topology, &config);
+
+	scion_topology_free(topology);
 	free(ca);
 
-	return 0;
+	return ret == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 #endif
