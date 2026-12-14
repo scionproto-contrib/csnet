@@ -280,12 +280,15 @@ int main(int argc, char **argv)
 	char *remote_addr = NULL;
 	char *topology_path = NULL;
 
-	const struct option options[] = { { .name = "count", .has_arg = required_argument, .flag = NULL, .val = 'c' },
+	const struct option options[] = {
+		{ .name = "count", .has_arg = required_argument, .flag = NULL, .val = 'c' },
 		{ .name = "help", .has_arg = no_argument, .flag = NULL, .val = 'h' },
 		{ .name = "local", .has_arg = required_argument, .flag = NULL, .val = 'l' },
 		{ .name = "payload-size", .has_arg = required_argument, .flag = NULL, .val = 's' },
 		{ .name = "timeout", .has_arg = required_argument, .flag = NULL, .val = 0 },
-		{ .name = "dispatcher-network", .has_arg = no_argument, .flag = NULL, .val = 0 } };
+		{ .name = "dispatcher-network", .has_arg = no_argument, .flag = NULL, .val = 0 },
+		{ 0 },
+	};
 
 	int c;
 
