@@ -45,8 +45,8 @@
 // #define NUM_RECORDS 2000
 // static heap_trace_record_t trace_record[NUM_RECORDS];
 
-// The example creates its topology with the endhost API if the csnet example menu enables it, or else from the topology
-// file. Both calls are compiled, and the compiler drops the other one, so the firmware contains only one API.
+// The examples create their topology with the endhost API if the csnet example menu enables it, or else from the
+// topology file. Both calls are compiled, and the compiler drops the other one, so the firmware contains only one API.
 #ifdef CONFIG_CSNET_ENDHOST_API
 #define USE_ENDHOST_API true
 #define ENDHOST_API_URL CONFIG_CSNET_ENDHOST_API_URL
@@ -82,6 +82,14 @@ static bool select_path(struct scion_path *path, void *ctx)
 	return scion_path_get_numhops(path) == 8 && metadata->mtu == 1400;
 }
 
+static int create_topology(struct scion_topology **topology)
+{
+	if (USE_ENDHOST_API) {
+		return scion_topology_from_endhost_api(topology, ENDHOST_API_URL, 0);
+	}
+	return scion_topology_from_file(topology, "/spiffs/topology.json");
+}
+
 #ifdef CONFIG_CSNET_QUIC
 // QUIC client example (examples/simple_quic_client.c) against scripts/run-quic-server.sh.
 static void quic_example_task(void *args)
@@ -101,7 +109,12 @@ static void quic_example_task(void *args)
 		.debug = true,
 #endif
 	};
-	int ret = simple_quic_client("/spiffs/topology.json", &config);
+	struct scion_topology *topology;
+	int ret = create_topology(&topology);
+	if (ret == 0) {
+		ret = simple_quic_client(topology, &config);
+		scion_topology_free(topology);
+	}
 	printf("QUIC example %s, minimum free heap: %u bytes\n", ret == 0 ? "succeeded" : "failed",
 		(unsigned)esp_get_minimum_free_heap_size());
 	led_strip_set_pixel(led_strip, 0, ret == 0 ? 0 : 1, ret == 0 ? 1 : 0, 0);
@@ -121,11 +134,7 @@ static void example_task(void *args)
 	ESP_ERROR_CHECK(esp_netif_get_ip_info(netif, &ip_info));
 
 	struct scion_topology *topology;
-	if (USE_ENDHOST_API) {
-		ret = scion_topology_from_endhost_api(&topology, ENDHOST_API_URL, 0);
-	} else {
-		ret = scion_topology_from_file(&topology, "/spiffs/topology.json");
-	}
+	ret = create_topology(&topology);
 	if (ret != 0) {
 		printf("ERROR: Topology init failed with error code: %d\n", ret);
 		goto exit;

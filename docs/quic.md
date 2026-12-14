@@ -109,4 +109,5 @@ server verification (trusted CA and name, wrong name, untrusted CA), a wrong ALP
 a server that does not answer, and invalid arguments.
 
 End-to-end test on the testnet: `scripts/run-quic-server.sh` (helloquic of scion-apps), then `./simple_quic_client -t <topology.json>` in
-AS 1-ff00:0:133; `-c ca.pem -s name` to verify the server, `-d` for a packet log.
+AS 1-ff00:0:133, or `-e <url>` for the endhost API of the AS; `-c ca.pem -s name` to verify the server, `-d` for a
+packet log.
