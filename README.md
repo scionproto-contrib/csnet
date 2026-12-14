@@ -22,7 +22,7 @@ and
 - Explicit SCION path selection
 - Path selection policies
 - Automatic DNS-based end-host bootstrapping
-- SCION ping and traceroute tools
+- SCION ping, traceroute and showpaths tools
 
 To get started with csnet follow the building and installation instructions below and afterward continue with
 the [Getting Started Guide](./docs/getting-started.md).
@@ -83,8 +83,8 @@ The installation will produce the static libraries `lib/libscion.a`, `lib/libngh
 `lib/libprotobuf.a`,
 `lib/libcurl.a`, the header files `include/scion/scion.h`, `include/scion/scion_path.h`,
 `include/scion/scion_policy.h`, `include/scion/scion_scmp.h`, `include/scion/scion_selector.h`,
-`include/scion/scion_timestamp.h` and `include/scion/scion_topology.h`, and the command-line tools `bin/ping` and
-`bin/traceroute` in your installation directory. When using the library make sure to link against all the static
+`include/scion/scion_timestamp.h` and `include/scion/scion_topology.h`, and the command-line tools `bin/ping`,
+`bin/traceroute` and `bin/showpaths` in your installation directory. When using the library make sure to link against all the static
 libraries produced by the installation.
 
 ### The API of the Control Plane
@@ -157,6 +157,7 @@ where `TARGET` is a valid CMake target defined in the project. Examples are:
 - `scion` for the library
 - `ping` for the ping command line tool
 - `traceroute` for the traceroute command line tool
+- `showpaths` for the showpaths command line tool
 - `udp_example` for the `udp.c` example
 - `server_example` for the `server.c` example
 - etc.
