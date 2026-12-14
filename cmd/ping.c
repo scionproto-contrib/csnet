@@ -252,17 +252,20 @@ cleanup_payload:
 static void print_help()
 {
 	printf("Usage:\n");
-	printf(" ping [options] <remote> <topology>\n");
+	printf(" ping [options] (-t <topology> | -e <url>) <remote>\n");
 	printf("\n");
 	printf("Examples:\n");
-	printf(" ping -c 3 2-ff00:0:222,fd00:f00d:cafe::7f00:55 topology.json\n");
+	printf(" ping -c 3 -t topology.json 2-ff00:0:222,fd00:f00d:cafe::7f00:55\n");
+	printf(" ping -c 3 -e https://endhost.example.org 2-ff00:0:222,fd00:f00d:cafe::7f00:55\n");
 	printf("\n");
 	printf("Options:\n");
 	printf(" -c, --count uint16            total number of packets to send (default is 3)\n");
+	printf(" -e, --endhost-api url         URL of the endhost API of the local AS\n");
 	printf(" -h, --help                    help for ping\n");
 	printf(" -l, --local ip                local IP address to listen to\n");
 	printf(" -s, --payload-size uint16     number of bytes to be sent in addition to the SCION Header and SCMP echo "
 		   "header (default is 0)\n");
+	printf(" -t, --topology file           topology file of the local AS\n");
 	printf("     --timeout seconds         timeout per packet in seconds (default is 1)\n");
 	printf("     --dispatcher-network      network still requires dispatchers (ensures ping uses local port 30041)\n");
 }
@@ -278,13 +281,16 @@ int main(int argc, char **argv)
 	bool is_dispatcher_network = false;
 
 	char *remote_addr = NULL;
-	char *topology_path = NULL;
+	const char *topology_path = NULL;
+	const char *endhost_api_url = NULL;
 
 	const struct option options[] = {
 		{ .name = "count", .has_arg = required_argument, .flag = NULL, .val = 'c' },
+		{ .name = "endhost-api", .has_arg = required_argument, .flag = NULL, .val = 'e' },
 		{ .name = "help", .has_arg = no_argument, .flag = NULL, .val = 'h' },
 		{ .name = "local", .has_arg = required_argument, .flag = NULL, .val = 'l' },
 		{ .name = "payload-size", .has_arg = required_argument, .flag = NULL, .val = 's' },
+		{ .name = "topology", .has_arg = required_argument, .flag = NULL, .val = 't' },
 		{ .name = "timeout", .has_arg = required_argument, .flag = NULL, .val = 0 },
 		{ .name = "dispatcher-network", .has_arg = no_argument, .flag = NULL, .val = 0 },
 		{ 0 },
@@ -295,7 +301,7 @@ int main(int argc, char **argv)
 	while (true) {
 		int option_index = 0;
 
-		c = getopt_long(argc, argv, "c:hl:s:", options, &option_index);
+		c = getopt_long(argc, argv, "c:e:hl:s:t:", options, &option_index);
 
 		if (c == -1) {
 			break;
@@ -315,6 +321,9 @@ int main(int argc, char **argv)
 		case 'c':
 			count = (uint16_t)strtol(optarg, NULL, 10);
 			break;
+		case 'e':
+			endhost_api_url = optarg;
+			break;
 		case 'h':
 			print_help();
 			goto cleanup_args;
@@ -325,6 +334,9 @@ int main(int argc, char **argv)
 		case 's':
 			payload_size = (uint16_t)strtol(optarg, NULL, 10);
 			break;
+		case 't':
+			topology_path = optarg;
+			break;
 		default:
 			ret = 2;
 			// Unexpected option encountered
@@ -333,33 +345,32 @@ int main(int argc, char **argv)
 	}
 
 	// no args were provided
-	if (optind == 1) {
+	if (argc == 1) {
 		print_help();
 		ret = 2;
 		goto cleanup_args;
 	}
 
-	// check that exactly two last arguments remain
-	if (optind == argc - 2) {
-		remote_addr = strdup(argv[optind]);
-		topology_path = strdup(argv[optind + 1]);
-	} else {
-		// no argument
-		if (optind == argc) {
-			fprintf(stderr, "./ping: missing argument <remote>\n");
-		}
+	// check that exactly one last argument remains
+	if (optind != argc - 1) {
+		fprintf(stderr, optind == argc ? "./ping: missing argument <remote>\n" : "./ping: too many arguments\n");
+		ret = 2;
+		goto cleanup_args;
+	}
+	remote_addr = strdup(argv[optind]);
 
-		// one argument
-		if (optind >= argc - 1) {
-			fprintf(stderr, "./ping: missing argument <topology>\n");
-		}
-
+	if ((topology_path == NULL) == (endhost_api_url == NULL)) {
+		fprintf(stderr, "./ping: either --topology or --endhost-api is required\n");
 		ret = 2;
 		goto cleanup_args;
 	}
 
 	struct scion_topology *topology;
-	ret = scion_topology_from_file(&topology, topology_path);
+	if (topology_path != NULL) {
+		ret = scion_topology_from_file(&topology, topology_path);
+	} else {
+		ret = scion_topology_from_endhost_api(&topology, endhost_api_url, 0);
+	}
 	if (ret != 0) {
 		fprintf(stderr, "Error: could not create topology (%s, code %d)\n", scion_strerror(ret), ret);
 		ret = 2;
@@ -471,7 +482,6 @@ cleanup_topology:
 
 cleanup_args:
 	free(remote_addr);
-	free(topology_path);
 	free(local_ip);
 
 	return ret;
