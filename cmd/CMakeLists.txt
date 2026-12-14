@@ -7,25 +7,26 @@ target_link_libraries(traceroute PRIVATE scion)
 target_include_directories(traceroute PRIVATE ${PROJECT_SOURCE_DIR}/lib)
 
 # tests
-add_test(NAME ping_different_as COMMAND ping -c 3 2-ff00:0:222,fd00:f00d:cafe::7f00:55 ../topology/topology.json)
+add_test(NAME ping_different_as COMMAND ping -c 3 -t ../topology/topology.json 2-ff00:0:222,fd00:f00d:cafe::7f00:55)
 set_tests_properties(ping_different_as PROPERTIES
         FIXTURES_REQUIRED network_and_hosts_fixture
         LABELS "e2e"
 )
 
-add_test(NAME ping_same_as COMMAND ping -c 3 1-ff00:0:133,127.0.0.100 ../topology/topology.json)
+add_test(NAME ping_same_as COMMAND ping -c 3 -t ../topology/topology.json 1-ff00:0:133,127.0.0.100)
 set_tests_properties(ping_same_as PROPERTIES
         FIXTURES_REQUIRED network_and_hosts_fixture
         LABELS "e2e"
 )
 
-add_test(NAME traceroute_different_as COMMAND traceroute 2-ff00:0:222,fd00:f00d:cafe::7f00:55 ../topology/topology.json)
+add_test(NAME traceroute_different_as
+        COMMAND traceroute -t ../topology/topology.json 2-ff00:0:222,fd00:f00d:cafe::7f00:55)
 set_tests_properties(traceroute_different_as PROPERTIES
         FIXTURES_REQUIRED network_and_hosts_fixture
         LABELS "e2e"
 )
 
-add_test(NAME traceroute_same_as COMMAND traceroute 1-ff00:0:133,127.0.0.100 ../topology/topology.json)
+add_test(NAME traceroute_same_as COMMAND traceroute -t ../topology/topology.json 1-ff00:0:133,127.0.0.100)
 set_tests_properties(traceroute_same_as PROPERTIES
         FIXTURES_REQUIRED network_and_hosts_fixture
         LABELS "e2e"
