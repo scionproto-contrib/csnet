@@ -33,6 +33,10 @@ FetchContent_Declare(picotls_src
         GIT_REPOSITORY https://github.com/h2o/picotls.git
         GIT_TAG f8fc50f5fa92104ce2fef9ceafd9f07717d99f62
         GIT_SUBMODULES "" # mlkem-native, not used
+        # Hash snapshots by cloning, until h2o/picotls#723 is merged (see the patch): with ESP-IDF's hardware SHA the
+        # TLS handshake aborts without it. The reset keeps it repeatable when the patch step runs again.
+        PATCH_COMMAND git reset -q --hard
+        COMMAND git apply ${CSNET_DIR}/cmake/patches/picotls-hash-snapshot-clone.patch
         SOURCE_SUBDIR no-cmake)
 FetchContent_MakeAvailable(ngtcp2_src picotls_src)
 
