@@ -1,0 +1,53 @@
+From dd81b2d54319e76cae98404d6e5394e3c4c3f01d Mon Sep 17 00:00:00 2001
+From: Gabriel Feceoru <gabi.feceoru@gmail.com>
+Date: Tue, 15 Dec 2026 10:36:53 +0100
+Subject: [PATCH] clone the hash context when taking a snapshot
+
+PTLS_HASH_FINAL_MODE_SNAPSHOT copied the hash context with a struct
+assignment. For the mbedTLS backend the context is a psa_hash_operation_t,
+which must be copied with psa_hash_clone(): a PSA driver may keep the hash
+state outside the operation structure, and a struct assignment then copies
+only the reference to it.
+
+ESP-IDF's driver for the ESP32 SHA accelerator keeps the state in a heap
+context that the operation points to. The snapshot and the running hash
+then shared one state, psa_hash_finish() on the snapshot freed it, and the
+next update of the running hash used freed memory. On an ESP32-S3 this
+aborted the TLS 1.3 handshake when the ServerHello arrived.
+
+Take the snapshot with clone_func instead. The mbedTLS clone function now
+initializes its target, as psa_hash_clone() requires an inactive operation;
+this also fixes name##_clone(), which passed uninitialized memory from
+malloc().
+---
+ include/picotls.h | 4 +++-
+ lib/mbedtls.c     | 1 +
+ 2 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/include/picotls.h b/include/picotls.h
+index 8f76e74..93ed66e 100644
+--- a/include/picotls.h
++++ b/include/picotls.h
+@@ -2244,7 +2244,9 @@ inline void ptls_hash_clone_memcpy(void *dst, const void *src, size_t size)
+     {                                                                                                                              \
+         struct name##_context_t *ctx = (struct name##_context_t *)_ctx;                                                            \
+         if (mode == PTLS_HASH_FINAL_MODE_SNAPSHOT) {                                                                               \
+-            ctx_type copy = ctx->ctx;                                                                                              \
++            /* clone, not a struct copy: a PSA hash operation may refer to state held by the driver */                             \
++            ctx_type copy;                                                                                                         \
++            clone_func(&copy, &ctx->ctx, sizeof(copy));                                                                            \
+             final_func(&copy, md);                                                                                                 \
+             ptls_clear_memory(&copy, sizeof(copy));                                                                                \
+             return;                                                                                                                \
+diff --git a/lib/mbedtls.c b/lib/mbedtls.c
+index 638948b..01016fd 100644
+--- a/lib/mbedtls.c
++++ b/lib/mbedtls.c
+@@ -67,6 +67,7 @@ void ptls_mbedtls_random_bytes(void *buf, size_t len)
+     }                                                                                                                              \
+     static void name##_do_clone(psa_hash_operation_t *dst, psa_hash_operation_t *src, size_t unused)                               \
+     {                                                                                                                              \
++        *dst = psa_hash_operation_init(); /* psa_hash_clone() requires an inactive target */                                       \
+         CALL_WITH_CHECK(psa_hash_clone, src, dst);                                                                                 \
+     }                                                                                                                              \
+     ptls_define_hash6(name, psa_hash_operation_t, name##_do_init, name##_do_update, name##_do_final, name##_do_clone);             \
