@@ -28,6 +28,7 @@ extern "C" {
 #include <stdint.h>
 #include <sys/socket.h>
 
+/** Socket level option (bool): print debug information to stderr, e.g. why received packets are dropped. */
 #define SCION_SO_DEBUG 200
 
 #define SCION_FETCH_OPT_DEBUG 1

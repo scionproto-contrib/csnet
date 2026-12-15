@@ -346,6 +346,13 @@ static int open_socket(struct scion_quic_conn *c, struct scion_network *network,
 	if (ret != 0) {
 		return ret;
 	}
+	if (config->debug) {
+		// also say why the socket drops received packets
+		bool on = true;
+		if ((ret = scion_setsockopt(c->socket, SOL_SOCKET, SCION_SO_DEBUG, &on, sizeof(on))) != 0) {
+			return ret;
+		}
+	}
 	if (config->policy && (ret = scion_setsockpolicy(c->socket, config->policy)) != 0) {
 		return ret;
 	}
