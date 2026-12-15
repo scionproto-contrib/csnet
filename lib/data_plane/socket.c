@@ -1003,6 +1003,14 @@ static size_t move_data_to_iov(
 	return first_len + moved_len;
 }
 
+// With SCION_SO_DEBUG, says why scion_recvmsg() drops a received packet. Without it such packets disappear silently.
+static void log_ignored_packet(const struct scion_socket *scion_sock, const char *reason)
+{
+	if (scion_sock->debug) {
+		(void)fprintf(stderr, "Ignoring a received packet: %s\n", reason);
+	}
+}
+
 ssize_t scion_recvmsg(
 	struct scion_socket *scion_sock, struct msghdr *msg, int flags, scion_ia *src_ia, struct scion_path *path)
 {
@@ -1081,7 +1089,7 @@ ssize_t scion_recvmsg(
 		struct scion_packet packet = { 0 };
 		ret = scion_packet_deserialize(head, head_len, &packet);
 		if (ret != 0) {
-			// Ignore packet
+			log_ignored_packet(scion_sock, "invalid SCION header");
 			ret = 0;
 			goto cleanup_packet;
 		}
@@ -1090,13 +1098,13 @@ ssize_t scion_recvmsg(
 		size_t hdr_len = scion_packet_hdr_len(&packet);
 		bool truncated = (raw_msg.msg_flags & MSG_TRUNC) != 0;
 		if (!truncated && received_len < hdr_len + packet.payload_len) {
-			// Ignore packet
+			log_ignored_packet(scion_sock, "shorter than its header announces");
 			goto cleanup_packet;
 		}
 
 		// Packet is for another AS
 		if (scion_sock->network != NULL && packet.dst_ia != scion_sock->network->topology->ia) {
-			// Ignore packet
+			log_ignored_packet(scion_sock, "destined for another AS");
 			goto cleanup_packet;
 		}
 
@@ -1120,7 +1128,7 @@ ssize_t scion_recvmsg(
 			struct scion_udp udp = { 0 };
 			ret = scion_udp_deserialize(packet.payload, (uint16_t)head_payload_len, &udp);
 			if (ret != 0 || scion_udp_len(&udp) > packet.payload_len) {
-				// Ignore packet
+				log_ignored_packet(scion_sock, "invalid UDP header");
 				ret = 0;
 				goto cleanup_packet;
 			}
@@ -1134,7 +1142,7 @@ ssize_t scion_recvmsg(
 			data_offset = 0;
 			data_len = packet.payload_len;
 		} else {
-			// Ignore packet
+			log_ignored_packet(scion_sock, "unsupported next header");
 			goto cleanup_packet;
 		}
 
@@ -1146,7 +1154,7 @@ ssize_t scion_recvmsg(
 			scion_checksum_add(&checksum, packet.payload, head_payload_len);
 			scion_checksum_add_iov(&checksum, msg->msg_iov, (size_t)msg->msg_iovlen, payload_len - head_payload_len);
 			if (scion_checksum_finish(&checksum) != 0) {
-				// Ignore packet
+				log_ignored_packet(scion_sock, "invalid checksum");
 				goto cleanup_packet;
 			}
 		}
@@ -1167,7 +1175,7 @@ ssize_t scion_recvmsg(
 			(void)memcpy(&src_addr_in6->sin6_addr.s6_addr, packet.raw_src_addr, packet.raw_src_addr_length);
 			src_addr_in6->sin6_port = htons(src_port);
 		} else {
-			// Ignore packet
+			log_ignored_packet(scion_sock, "unsupported source address length");
 			goto cleanup_packet;
 		}
 
@@ -1198,7 +1206,7 @@ ssize_t scion_recvmsg(
 
 		// Packet has unexpected protocol
 		if (packet.next_hdr != scion_sock->protocol) {
-			// Ignore packet
+			log_ignored_packet(scion_sock, "protocol of another socket type");
 			goto cleanup_packet;
 		}
 
@@ -1207,7 +1215,7 @@ ssize_t scion_recvmsg(
 			&& (packet.src_ia != scion_sock->dst_ia
 				|| !sockaddr_eq(
 					scion_sock->protocol, (struct sockaddr *)&scion_sock->dst_addr, (struct sockaddr *)&sender_addr))) {
-			// Ignore packet
+			log_ignored_packet(scion_sock, "not from the connected peer");
 			goto cleanup_packet;
 		}
 

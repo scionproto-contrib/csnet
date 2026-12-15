@@ -88,7 +88,8 @@ struct scion_quic_config {
 	 */
 	const struct scion_policy *policy;
 	/**
-	 * Print a packet level log of the QUIC connection to stderr.
+	 * Print a packet level log of the QUIC connection to stderr, and why the socket drops received packets
+	 * (SCION_SO_DEBUG).
 	 */
 	bool debug;
 };
