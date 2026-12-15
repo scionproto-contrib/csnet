@@ -39,8 +39,11 @@ Other ESP-IDF projects use the library through the components `scion` (csnet) an
 set(EXTRA_COMPONENT_DIRS <csnet>/esp32/components)  # in the project's CMakeLists.txt, before project()
 ```
 
-and `CONFIG_CSNET_QUIC=y` in their `sdkconfig.defaults`, together with `CONFIG_MBEDTLS_CHACHA20_C=y` and
-`CONFIG_MBEDTLS_CHACHAPOLY_C=y`.
+and `CONFIG_CSNET_QUIC=y` in their `sdkconfig.defaults`, together with `CONFIG_MBEDTLS_CHACHA20_C=y`,
+`CONFIG_MBEDTLS_CHACHAPOLY_C=y` and `CONFIG_MBEDTLS_HARDWARE_SHA=n`. Software SHA is needed until picotls clones the
+hash context when it takes a transcript snapshot ([h2o/picotls#723](https://github.com/h2o/picotls/pull/723)): with
+ESP-IDF's hardware SHA driver the copy shares the hash state with the running hash, and the TLS handshake aborts in
+`sha_hal_read_digest()`.
 
 ## Usage
 

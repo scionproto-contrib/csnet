@@ -7,5 +7,8 @@ CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 # scion_quic: picotls uses ChaCha20 for QUIC header protection and the ChaCha20-Poly1305 cipher suite
 CONFIG_MBEDTLS_CHACHA20_C=y
 CONFIG_MBEDTLS_CHACHAPOLY_C=y
+# scion_quic: software SHA until picotls clones hash contexts for snapshots (h2o/picotls#723). With ESP-IDF's
+# hardware SHA driver the copy shares the hash state, and the TLS handshake aborts in sha_hal_read_digest().
+CONFIG_MBEDTLS_HARDWARE_SHA=n
 # The endhost API verifies an https server with the root certificates of ESP-IDF
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
