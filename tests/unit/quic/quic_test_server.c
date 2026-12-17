@@ -108,20 +108,30 @@ static void write_packets(struct quic_test_server *s)
 	}
 }
 
-static void close_connection(struct quic_test_server *s)
+static void close_connection(struct quic_test_server *s, const ngtcp2_ccerr *ccerr)
 {
 	uint8_t buf[MAX_UDP_PAYLOAD];
 	ngtcp2_path_storage ps;
 	ngtcp2_pkt_info pi;
-	ngtcp2_ccerr ccerr;
 
-	ngtcp2_ccerr_set_application_error(&ccerr, QUIC_TEST_CLOSE_ERROR, NULL, 0);
 	ngtcp2_path_storage_zero(&ps);
-	ngtcp2_ssize n = ngtcp2_conn_write_connection_close(s->conn, &ps.path, &pi, buf, sizeof(buf), &ccerr, now_ns());
+	ngtcp2_ssize n = ngtcp2_conn_write_connection_close(s->conn, &ps.path, &pi, buf, sizeof(buf), ccerr, now_ns());
 	if (n > 0) {
 		send_packet(s, buf, (size_t)n);
 	}
 	s->closed = true;
+}
+
+// Closes after a failed read_pkt with its TLS alert or transport error; an application error would hide the alert
+static void fail_connection(struct quic_test_server *s, int liberr)
+{
+	ngtcp2_ccerr ccerr;
+	if (liberr == NGTCP2_ERR_CRYPTO) {
+		ngtcp2_ccerr_set_tls_alert(&ccerr, ngtcp2_conn_get_tls_alert(s->conn), NULL, 0);
+	} else {
+		ngtcp2_ccerr_set_liberr(&ccerr, liberr, NULL, 0);
+	}
+	close_connection(s, &ccerr);
 }
 
 static void rand_cb(uint8_t *dest, size_t destlen, const ngtcp2_rand_ctx *rand_ctx)
@@ -301,8 +311,9 @@ static void *server_thread(void *arg)
 				.remote = { .addr = (struct sockaddr *)&s->remote, .addrlen = s->remote_len },
 			};
 			ngtcp2_pkt_info pi = { 0 };
-			if (ngtcp2_conn_read_pkt(s->conn, &path, &pi, buf, (size_t)n, now_ns()) != 0) {
-				close_connection(s); // also covers a failed handshake: sends the TLS alert
+			int rv = ngtcp2_conn_read_pkt(s->conn, &path, &pi, buf, (size_t)n, now_ns());
+			if (rv != 0) {
+				fail_connection(s, rv);
 			}
 		}
 		if (!s->conn || s->closed) {
@@ -314,7 +325,9 @@ static void *server_thread(void *arg)
 		}
 		if (s->mode == QUIC_TEST_CLOSE && s->handshake_done) {
 			write_packets(s); // deliver HANDSHAKE_DONE first
-			close_connection(s);
+			ngtcp2_ccerr ccerr;
+			ngtcp2_ccerr_set_application_error(&ccerr, QUIC_TEST_CLOSE_ERROR, NULL, 0);
+			close_connection(s, &ccerr);
 			continue;
 		}
 		write_packets(s);
